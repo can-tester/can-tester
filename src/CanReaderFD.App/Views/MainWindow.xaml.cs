@@ -5,7 +5,6 @@ using CanReaderFD.App.Services;
 using CanReaderFD.App.Settings;
 using CanReaderFD.App.ViewModels;
 using CanReaderFD.Core.Abstractions;
-using Microsoft.Win32;
 
 namespace CanReaderFD.App.Views;
 
@@ -43,31 +42,24 @@ public partial class MainWindow : Window
 
     private void Capture_Click(object sender, RoutedEventArgs e) => _vm.ToggleCapture();
 
-    private async void Save_Click(object sender, RoutedEventArgs e) => await DoSaveAsync(alsoSend: false);
-
-    private async void Send_Click(object sender, RoutedEventArgs e) => await DoSaveAsync(alsoSend: true);
-
-    private async Task DoSaveAsync(bool alsoSend)
+    private async void Save_Click(object sender, RoutedEventArgs e)
     {
         if (!_vm.CanSave) return;
 
-        var dlg = new SaveFileDialog
-        {
-            Title = alsoSend ? "Zapisz i wyślij nagranie" : "Zapisz nagranie",
-            Filter = "PCAN trace (*.trc)|*.trc|Wszystkie pliki (*.*)|*.*",
-            DefaultExt = ".trc",
-            FileName = $"can_{DateTime.Now:yyyyMMdd_HHmmss}.trc",
-        };
-        if (dlg.ShowDialog(this) != true) return;
+        // Wlasne okno zapisu (zastepuje natywne): nawigacja + nazwa + opis WYMAGANY + [Zapisz]/[Zapisz-Wyslij].
+        string startDir = string.IsNullOrWhiteSpace(_settings.LastSaveDir)
+            ? Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)
+            : _settings.LastSaveDir;
+        var dlg = new SaveRecordingWindow(startDir, $"can_{DateTime.Now:yyyyMMdd_HHmmss}") { Owner = this };
+        if (dlg.ShowDialog() != true || dlg.Action == SaveAction.None) return;
 
-        // Okno OPIS - warunki pomiaru / co dokladnie robiono (trafia do naglowka .trc).
-        var descDlg = new DescriptionWindow(dlg.FileName) { Owner = this };
-        if (descDlg.ShowDialog() != true) return;
-        string? description = descDlg.Description;
+        _settings.LastSaveDir = Path.GetDirectoryName(dlg.FullPath) ?? _settings.LastSaveDir;
+        SettingsStore.Save(_settings);
 
+        // 1) Zapis na dysk (zawsze).
         try
         {
-            await _vm.SaveCaptureAsync(dlg.FileName, description);
+            await _vm.SaveCaptureAsync(dlg.FullPath, dlg.Opis);
         }
         catch (Exception ex)
         {
@@ -76,25 +68,45 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (!alsoSend)
+        if (dlg.Action == SaveAction.Save)
         {
-            MessageBox.Show(this, "Zapisano:\n" + dlg.FileName, App.ProductName,
+            MessageBox.Show(this, "Zapisano:\n" + dlg.FullPath, App.ProductName,
                 MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
-        // Dodatkowo: wyslij kopie do repozytorium (katalog users_frame) jako backup.
+        // 2) Dodatkowo wyslij na FTP (Zapisz/Wyslij).
+        await SendToFtpAsync(dlg.FullPath);
+    }
+
+    private async Task SendToFtpAsync(string localPath)
+    {
+        var cfg = FtpSettingsStore.Load();
+        if (cfg is null || !cfg.IsComplete)
+        {
+            // Pierwsze uzycie - poproś o dane serwera (zapamietane lokalnie, zaszyfrowane DPAPI).
+            var fw = new FtpConfigWindow(cfg) { Owner = this };
+            if (fw.ShowDialog() != true)
+            {
+                MessageBox.Show(this, "Zapisano na dysk. Wysyłkę pominięto (brak danych FTP).", App.ProductName,
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            cfg = fw.Result;
+            FtpSettingsStore.Save(cfg);
+        }
+
         try
         {
-            string url = await RepoUploader.UploadAsync(_settings.UpdateUrl, dlg.FileName, "users_frame", description);
-            MessageBox.Show(this, "Zapisano na dysku i wysłano do repozytorium:\n" + url, App.ProductName,
+            string remote = await FtpUploader.UploadAsync(cfg, localPath);
+            MessageBox.Show(this, "Zapisano na dysku i wysłano na FTP:\n" + remote, App.ProductName,
                 MessageBoxButton.OK, MessageBoxImage.Information);
         }
         catch (Exception ex)
         {
             MessageBox.Show(this,
-                "Plik zapisano na dysku, ale wysyłka do repozytorium się nie powiodła:\n" + ex.Message +
-                "\n\n(Wysyłka wymaga zainstalowanego i zalogowanego GitHub CLI „gh”.)",
+                "Plik zapisano na dysku, ale wysyłka na FTP się nie powiodła:\n" + ex.Message +
+                "\n\nSprawdź dane serwera (otworzą się ponownie przy kolejnej wysyłce, jeśli je wyczyścisz).",
                 App.ProductName, MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }

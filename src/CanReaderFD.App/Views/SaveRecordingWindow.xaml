@@ -1,0 +1,74 @@
+<Window x:Class="CanReaderFD.App.Views.SaveRecordingWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Zapisz nagranie" Height="560" Width="720"
+        Icon="pack://application:,,,/Assets/app.ico"
+        WindowStartupLocation="CenterOwner" MinHeight="460" MinWidth="560"
+        Background="{StaticResource WindowBg}">
+
+  <Grid Margin="16">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+
+    <!-- Pasek nawigacji -->
+    <Grid Grid.Row="0" Margin="0,0,0,8">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="Auto"/>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="Auto"/>
+      </Grid.ColumnDefinitions>
+      <ComboBox Grid.Column="0" x:Name="DriveBox" Width="70" Margin="0,0,8,0" SelectionChanged="Drive_Changed"/>
+      <TextBox  Grid.Column="1" x:Name="PathBox" VerticalContentAlignment="Center" KeyDown="Path_KeyDown"/>
+      <Button   Grid.Column="2" Content="↑ W górę" Margin="8,0,0,0" Click="Up_Click"/>
+    </Grid>
+
+    <!-- Lista folderow i plikow -->
+    <Border Grid.Row="1" BorderBrush="{StaticResource BorderBrush1}" BorderThickness="1" CornerRadius="6">
+      <ListBox x:Name="EntryList" Background="Transparent" BorderThickness="0" MouseDoubleClick="Entry_DoubleClick">
+        <ListBox.ItemTemplate>
+          <DataTemplate>
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Text="{Binding Icon}" Width="22" FontSize="14"/>
+              <TextBlock Text="{Binding Name}" VerticalAlignment="Center"/>
+            </StackPanel>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+    </Border>
+
+    <!-- Nazwa pliku -->
+    <Grid Grid.Row="2" Margin="0,10,0,0">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="110"/>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="Auto"/>
+      </Grid.ColumnDefinitions>
+      <TextBlock Grid.Column="0" Text="Nazwa pliku:" VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}"/>
+      <TextBox   Grid.Column="1" x:Name="FileNameBox" VerticalContentAlignment="Center" TextChanged="Validate"/>
+      <TextBlock Grid.Column="2" Text="PCAN trace (*.trc)" Foreground="{StaticResource TextMuted}" FontSize="12" VerticalAlignment="Center" Margin="10,0,0,0"/>
+    </Grid>
+
+    <!-- Opis (wymagany) -->
+    <StackPanel Grid.Row="3" Margin="0,10,0,0">
+      <TextBlock Text="Opis — wymagany (warunki pomiaru, co dokładnie robiono):" Foreground="{StaticResource TextSecondary}" FontSize="12" Margin="0,0,0,4"/>
+      <TextBox x:Name="OpisBox" Height="64" AcceptsReturn="True" TextWrapping="Wrap"
+               VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" Padding="6" TextChanged="Validate"/>
+    </StackPanel>
+
+    <TextBlock Grid.Row="4" x:Name="HintText" Foreground="{StaticResource TextMuted}" FontSize="11" Margin="0,6,0,0"
+               Text="Wpisz nazwę pliku i opis, aby zapisać."/>
+
+    <!-- Przyciski -->
+    <StackPanel Grid.Row="5" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+      <Button Content="Anuluj" MinWidth="90" Margin="0,0,8,0" Click="Cancel_Click"/>
+      <Button x:Name="SaveBtn" Content="💾 Zapisz" MinWidth="110" Margin="0,0,8,0" IsEnabled="False" Click="Save_Click"/>
+      <Button x:Name="SendBtn" Content="📤 Zapisz/Wyślij" MinWidth="140" Style="{StaticResource AccentButton}" IsEnabled="False" Click="Send_Click"/>
+    </StackPanel>
+  </Grid>
+</Window>

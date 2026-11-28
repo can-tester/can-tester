@@ -22,8 +22,7 @@
         </StackPanel>
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
           <Button x:Name="CaptureBtn" Content="{Binding CaptureButtonText}" Click="Capture_Click" Style="{StaticResource AccentButton}" MinWidth="92" Margin="0,0,8,0"/>
-          <Button x:Name="SaveBtn" Content="💾 Zapisz" Click="Save_Click" IsEnabled="{Binding CanSave}" Margin="0,0,8,0"/>
-          <Button x:Name="SendBtn" Content="📤 Zapisz/Wyślij" Click="Send_Click" IsEnabled="{Binding CanSave}" Margin="0,0,16,0"/>
+          <Button x:Name="SaveBtn" Content="💾 Zapisz…" Click="Save_Click" IsEnabled="{Binding CanSave}" Margin="0,0,16,0"/>
           <Button Content="🗑 Wyczyść" Click="Clear_Click" Margin="0,0,8,0"/>
           <Button Content="← Wstecz" Click="Back_Click"/>
         </StackPanel>

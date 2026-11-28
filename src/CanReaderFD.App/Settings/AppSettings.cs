@@ -28,6 +28,9 @@ public sealed class AppSettings
     /// <summary>Sprawdzaj aktualizacje przy starcie (po cichu, w tle).</summary>
     public bool CheckUpdatesOnStartup { get; set; } = true;
 
+    /// <summary>Ostatni katalog zapisu nagran (pamietany w oknie zapisu).</summary>
+    public string LastSaveDir { get; set; } = "";
+
     // Pamiec ukladu okna.
     public double WindowWidth { get; set; } = 1100;
     public double WindowHeight { get; set; } = 720;
