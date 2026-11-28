@@ -79,7 +79,9 @@
       <Button x:Name="AutoDetectBtn" Content="⌕  Auto-detekcja prędkości" Style="{StaticResource AccentButton}" HorizontalAlignment="Left" Click="AutoDetect_Click"/>
       <TextBlock x:Name="AutoDetectStatus" Foreground="{StaticResource TextMuted}" FontSize="12" Margin="0,6,0,14" TextWrapping="Wrap"/>
 
-      <CheckBox x:Name="ListenOnlyCheck" Content="Listen-only (tylko nasłuch, bez ACK na szynę)" IsChecked="True"/>
+      <CheckBox x:Name="ListenOnlyCheck" Content="Listen-only (cichy nasłuch bez ACK)" IsChecked="False"/>
+      <TextBlock Text="Zostaw wyłączone przy jednym ECU (bench) — bez ACK nadajnik zapętla retransmisję i widać tylko jedno ID. Włącz tylko do podsłuchu żywej magistrali z innymi węzłami."
+                 Foreground="{StaticResource TextMuted}" FontSize="11" TextWrapping="Wrap" Margin="24,2,0,10"/>
       <CheckBox x:Name="AutoConnectCheck" Content="Zapamiętaj i łącz automatycznie przy starcie"/>
     </StackPanel>
 
