@@ -20,6 +20,7 @@
           <TextBlock Text="{Binding ConnectionText}" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center"/>
         </StackPanel>
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+          <Button Content="⟳ Aktualizacje" Click="Update_Click" Margin="0,0,16,0"/>
           <Button x:Name="RecordBtn" Content="● Nagrywaj" Click="Record_Click" Margin="0,0,8,0"/>
           <Button x:Name="PauseBtn" Content="⏸ Pauza" Click="Pause_Click" Margin="0,0,8,0"/>
           <Button Content="🗑 Wyczyść" Click="Clear_Click" Margin="0,0,8,0"/>

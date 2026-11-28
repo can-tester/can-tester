@@ -1,6 +1,7 @@
 using System.Collections.Specialized;
 using System.Windows;
 using System.Windows.Controls;
+using CanReaderFD.App.Services;
 using CanReaderFD.App.Settings;
 using CanReaderFD.App.ViewModels;
 using CanReaderFD.Core.Abstractions;
@@ -11,16 +12,25 @@ namespace CanReaderFD.App.Views;
 public partial class MainWindow : Window
 {
     private readonly MainViewModel _vm;
+    private readonly AppSettings _settings;
 
     public MainWindow(ICanChannel channel, ChannelConfig config, AppSettings settings)
     {
         InitializeComponent();
+        _settings = settings;
         _vm = new MainViewModel(channel, config, settings);
         DataContext = _vm;
 
         _vm.TraceRows.CollectionChanged += OnTraceChanged;
         Closed += (_, _) => _vm.Dispose();
+
+        // Ciche sprawdzenie aktualizacji przy starcie (nie blokuje UI).
+        if (settings.CheckUpdatesOnStartup)
+            Loaded += async (_, _) => await UpdateService.CheckAsync(_settings, this, silent: true);
     }
+
+    private async void Update_Click(object sender, RoutedEventArgs e)
+        => await UpdateService.CheckAsync(_settings, this, silent: false);
 
     private void OnTraceChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
