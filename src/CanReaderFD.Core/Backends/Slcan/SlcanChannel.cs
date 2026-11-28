@@ -186,6 +186,18 @@ public sealed class SlcanChannel : ICanChannel
         return Task.CompletedTask;
     }
 
+    public Task<bool> TryReconfigureAsync(ChannelConfig config, CancellationToken ct = default)
+    {
+        if (_port is not { IsOpen: true }) return Task.FromResult(false);
+        if (!BitrateCmd.TryGetValue(config.NominalBitrate, out char brCmd))
+            throw new NotSupportedException($"slcan nie wspiera predkosci {config.NominalBitrate} bit/s.");
+        // slcan pozwala przestawic predkosc bez zamykania portu COM: C -> Sx -> O/L.
+        Write("C");
+        Write($"S{brCmd}");
+        Write(config.ListenOnly ? "L" : "O");
+        return Task.FromResult(true);
+    }
+
     public async Task CloseAsync()
     {
         if (!IsOpen) return;

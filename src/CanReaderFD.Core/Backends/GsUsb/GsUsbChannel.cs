@@ -15,6 +15,8 @@ public sealed class GsUsbChannel : ICanChannel
     private CancellationTokenSource? _cts;
     private Task? _reader;
     private int _echoCounter;
+    private BtConst? _btConst;   // zapamietane zakresy/zegar - do zmiany predkosci w locie
+    private uint _fclk;
 
     private static readonly int[] StdBitrates =
         { 10_000, 20_000, 50_000, 100_000, 125_000, 250_000, 500_000, 800_000, 1_000_000 };
@@ -84,6 +86,8 @@ public sealed class GsUsbChannel : ICanChannel
             // 3. zakresy bit-timingu + cechy
             var btConst = BtConst.Parse(dev.ControlIn(GsUsbProtocol.BREQ_BT_CONST, Channel0, 0, 40));
             uint fclk = btConst.FclkCan != 0 ? btConst.FclkCan : 48_000_000; // F072 CANable = 48 MHz
+            _btConst = btConst;
+            _fclk = fclk;
 
             if (!BitTimingCalculator.TryCalculate(fclk, config.NominalBitrate, btConst, out var timing))
                 throw new NotSupportedException(
@@ -180,11 +184,33 @@ public sealed class GsUsbChannel : ICanChannel
         return Task.Run(() => dev.WriteBulk(pkt), ct);
     }
 
+    public Task<bool> TryReconfigureAsync(ChannelConfig config, CancellationToken ct = default)
+    {
+        if (!IsOpen || _dev is null || _btConst is null) return Task.FromResult(false);
+        var dev = _dev;
+        var bt = _btConst;
+        uint fclk = _fclk;
+        // Zmiana predkosci bez zamykania USB: RESET -> BITTIMING -> START. Chroni klona przed zawieszeniem.
+        return Task.Run(() =>
+        {
+            if (!BitTimingCalculator.TryCalculate(fclk, config.NominalBitrate, bt, out var timing))
+                throw new NotSupportedException(
+                    $"Nie da sie ustawic {config.NominalBitrate} bit/s przy zegarze {fclk / 1_000_000.0:0.##} MHz.");
+            dev.ControlOut(GsUsbProtocol.BREQ_MODE, Channel0, 0, GsUsbProtocol.Mode(GsUsbProtocol.MODE_RESET, 0));
+            dev.ControlOut(GsUsbProtocol.BREQ_BITTIMING, Channel0, 0, GsUsbProtocol.BitTiming(timing));
+            uint flags = config.ListenOnly ? GsUsbProtocol.MODE_LISTEN_ONLY : 0;
+            dev.ControlOut(GsUsbProtocol.BREQ_MODE, Channel0, 0, GsUsbProtocol.Mode(GsUsbProtocol.MODE_START, flags));
+            return true;
+        }, ct);
+    }
+
     public async Task CloseAsync()
     {
         if (!IsOpen) return;
         IsOpen = false;
         _cts?.Cancel();
+        // Najpierw przerwij strumien bulk (odblokowuje zawieszony ReadPipe i nie zostawia transferu w locie).
+        try { _dev?.AbortPipes(); } catch { }
         if (_reader is not null) { try { await _reader.ConfigureAwait(false); } catch { } }
 
         if (_dev is not null)

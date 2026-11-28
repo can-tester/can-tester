@@ -22,37 +22,52 @@ public static class BitrateAutoDetect
         CancellationToken ct = default)
     {
         BitrateProbeResult? best = null;
+        int count = 0;
+        void OnFrame(object? s, CanFrame f) => Interlocked.Increment(ref count);
 
-        foreach (var bitrate in Candidates)
+        // KLUCZOWE: otwieramy urzadzenie RAZ i tylko przestawiamy predkosc w locie (TryReconfigure).
+        // Otwieranie/zamykanie USB w kolko wiesza tanie klony gs_usb (candleLight).
+        var ch = backend.CreateChannel();
+        ch.FrameReceived += OnFrame;
+        bool opened = false;
+        try
         {
-            ct.ThrowIfCancellationRequested();
-            progress?.Report(bitrate);
-
-            int count = 0;
-            var ch = backend.CreateChannel();
-            void OnFrame(object? s, CanFrame f) => Interlocked.Increment(ref count);
-            ch.FrameReceived += OnFrame;
-            try
+            foreach (var bitrate in Candidates)
             {
-                await ch.OpenAsync(new ChannelConfig
+                ct.ThrowIfCancellationRequested();
+                progress?.Report(bitrate);
+                Interlocked.Exchange(ref count, 0);
+
+                var cfg = new ChannelConfig { Device = device, NominalBitrate = bitrate, ListenOnly = true };
+                try
                 {
-                    Device = device,
-                    NominalBitrate = bitrate,
-                    ListenOnly = true,
-                }, ct).ConfigureAwait(false);
+                    if (!opened)
+                    {
+                        await ch.OpenAsync(cfg, ct).ConfigureAwait(false);
+                        opened = true;
+                    }
+                    else if (!await ch.TryReconfigureAsync(cfg, ct).ConfigureAwait(false))
+                    {
+                        // backend nie wspiera zmiany w locie - pelny reopen (np. nietypowy sprzet)
+                        await ch.CloseAsync().ConfigureAwait(false);
+                        await ch.OpenAsync(cfg, ct).ConfigureAwait(false);
+                    }
 
-                await Task.Delay(perBitrateMs, ct).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) { throw; }
-            catch { /* ta predkosc nieobslugiwana / blad otwarcia - pomijamy */ }
-            finally
-            {
-                ch.FrameReceived -= OnFrame;
-                await ch.DisposeAsync().ConfigureAwait(false);
-            }
+                    await Task.Delay(perBitrateMs, ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (NotSupportedException) { continue; } // ta predkosc niewspierana przy tym zegarze
+                catch { /* chwilowy blad - pomijamy te predkosc */ }
 
-            if (count > 0 && (best is null || count > best.Frames))
-                best = new BitrateProbeResult(bitrate, count);
+                int c = Volatile.Read(ref count);
+                if (c > 0 && (best is null || c > best.Frames))
+                    best = new BitrateProbeResult(bitrate, c);
+            }
+        }
+        finally
+        {
+            ch.FrameReceived -= OnFrame;
+            await ch.DisposeAsync().ConfigureAwait(false);
         }
 
         return best;

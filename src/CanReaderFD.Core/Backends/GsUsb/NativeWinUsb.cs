@@ -169,6 +169,18 @@ internal sealed class WinUsbDevice : IDisposable
         throw new InvalidOperationException($"ReadPipe err {err}");
     }
 
+    /// <summary>
+    /// Anuluje zaległe transfery na obu pipe'ach bulk. Wywolywane przy zamykaniu, zeby czysto
+    /// przerwac strumien (szczegolnie przy wysokich predkosciach) - inaczej firmware taniego
+    /// klona potrafi sie zawiesic po ucieciu transferu w locie.
+    /// </summary>
+    public void AbortPipes()
+    {
+        if (_winUsb == IntPtr.Zero) return;
+        try { if (BulkInPipe != 0) WinUsb_AbortPipe(_winUsb, BulkInPipe); } catch { }
+        try { if (BulkOutPipe != 0) WinUsb_AbortPipe(_winUsb, BulkOutPipe); } catch { }
+    }
+
     /// <summary>Zapis na endpoint bulk OUT (wysylka ramki).</summary>
     public void WriteBulk(byte[] data)
     {
@@ -290,4 +302,7 @@ internal sealed class WinUsbDevice : IDisposable
     [DllImport("winusb.dll", SetLastError = true)]
     private static extern bool WinUsb_WritePipe(IntPtr interfaceHandle, byte pipeId, byte[] buffer, uint bufferLength,
         out uint lengthTransferred, IntPtr overlapped);
+
+    [DllImport("winusb.dll", SetLastError = true)]
+    private static extern bool WinUsb_AbortPipe(IntPtr interfaceHandle, byte pipeId);
 }

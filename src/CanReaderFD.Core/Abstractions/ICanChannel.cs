@@ -61,6 +61,13 @@ public interface ICanChannel : IAsyncDisposable
     /// <summary>Wysyla ramke (jesli nie listen-only).</summary>
     Task SendAsync(CanFrame frame, CancellationToken ct = default);
 
+    /// <summary>
+    /// Zmienia predkosc / tryb BEZ zamykania urzadzenia. Uzywane przez auto-detekcje, zeby nie
+    /// otwierac/zamykac USB w kolko (co wiesza tanie klony gs_usb). Zwraca false, gdy backend
+    /// tego nie wspiera - wtedy auto-detekcja robi pelny reopen. Rzuca, gdy predkosc niewspierana.
+    /// </summary>
+    Task<bool> TryReconfigureAsync(ChannelConfig config, CancellationToken ct = default);
+
     /// <summary>Zamyka kanal.</summary>
     Task CloseAsync();
 }

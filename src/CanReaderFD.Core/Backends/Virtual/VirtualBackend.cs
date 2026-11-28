@@ -85,6 +85,9 @@ public sealed class VirtualChannel : ICanChannel
 
     public Task SendAsync(CanFrame frame, CancellationToken ct = default) => Task.CompletedTask;
 
+    // Symulator generuje niezaleznie od predkosci - "rekonfiguracja" jest natychmiastowa.
+    public Task<bool> TryReconfigureAsync(ChannelConfig config, CancellationToken ct = default) => Task.FromResult(true);
+
     public async Task CloseAsync()
     {
         if (!IsOpen) return;

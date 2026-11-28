@@ -27,24 +27,26 @@ if (gs is null || gsDev is null)
 int bitrate = args.Length > 0 && int.TryParse(args[0], out var br) ? br : 500_000;
 int stress = args.Length > 1 && int.TryParse(args[1], out var sc) ? sc : 0;
 
-// Odtworzenie scenariusza auto-detekcja+polacz: kilka szybkich otwarc/zamkniec, potem otwarcie wlasciwe.
+// Odtworzenie scenariusza auto-detekcji NOWA metoda: otworz raz, przestawiaj predkosc w locie.
 if (stress > 0)
 {
-    Console.WriteLine($"\nStres: {stress} szybkich cykli otworz/zamknij (symulacja auto-detekcji)...");
+    Console.WriteLine("\nStres (lagodny, jak nowa auto-detekcja): otworz RAZ + zmiana predkosci w locie...");
     int[] probe = { 1_000_000, 500_000, 250_000, 125_000, 800_000, 100_000, 50_000 };
-    for (int i = 0; i < stress; i++)
+    var c = gs.CreateChannel();
+    try
     {
-        var c = gs.CreateChannel();
-        try
+        await c.OpenAsync(new ChannelConfig { Device = gsDev.Device, NominalBitrate = probe[0], ListenOnly = true });
+        Console.WriteLine($"  open OK ({probe[0]})");
+        for (int i = 1; i < probe.Length; i++)
         {
-            await c.OpenAsync(new ChannelConfig { Device = gsDev.Device, NominalBitrate = probe[i % probe.Length], ListenOnly = true });
+            bool r = await c.TryReconfigureAsync(new ChannelConfig { Device = gsDev.Device, NominalBitrate = probe[i], ListenOnly = true });
             await Task.Delay(300);
-            Console.WriteLine($"  cykl {i + 1}: OK ({probe[i % probe.Length]})");
+            Console.WriteLine($"  reconfig {probe[i]}: {(r ? "OK" : "nieobslugiwane")}");
         }
-        catch (Exception ex) { Console.WriteLine($"  cykl {i + 1}: {ex.GetType().Name}: {ex.Message}"); }
-        finally { await c.DisposeAsync(); }
     }
-    Console.WriteLine("Koniec stresu. Teraz otwarcie wlasciwe (tu wczesniej lecial err 31)...");
+    catch (Exception ex) { Console.WriteLine($"  blad w stresie: {ex.GetType().Name}: {ex.Message}"); }
+    finally { await c.DisposeAsync(); }
+    Console.WriteLine("Koniec stresu. Teraz OSOBNE otwarcie (jak klikniecie Polacz po auto-detekcji)...");
 }
 
 Console.WriteLine($"\nOtwieram gs_usb @ {bitrate} bit/s (listen-only)...");
