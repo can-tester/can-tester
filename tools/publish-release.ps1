@@ -49,8 +49,11 @@ if ($LASTEXITCODE -ne 0) { throw "dotnet publish nie powiodlo sie." }
 
 # 4. pack
 Write-Host "[4] vpk pack..."
+$icon = Join-Path $root "src\CanReaderFD.App\Assets\app.ico"
+$iconArg = @()
+if (Test-Path $icon) { $iconArg = @("--icon", $icon) }
 & $vpk pack --packId CAN-Tester --packVersion $Version --packDir $publishDir --mainExe CanReaderFD.exe `
-  --packTitle "CAN-Tester by tomoff" --packAuthors tomoff --runtime win-x64 -o $releasesDir
+  --packTitle "CAN_Tester_tomoff" --packAuthors tomoff --runtime win-x64 @iconArg -o $releasesDir
 if ($LASTEXITCODE -ne 0) { throw "vpk pack nie powiodlo sie." }
 
 # 5. (publish) upload
