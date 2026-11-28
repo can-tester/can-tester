@@ -1,0 +1,15 @@
+# --- .NET build output ---
+bin/
+obj/
+publish/
+*.user
+*.suo
+.vs/
+
+# --- Velopack / artefakty wydania (ida na GitHub Releases, nie do repo) ---
+releases/
+
+# --- rozne ---
+*.log
+Thumbs.db
+desktop.ini

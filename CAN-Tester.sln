@@ -1,0 +1,34 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{C7F405DE-37BA-4DED-8DF6-2FDF9B0A9EF7}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CanReaderFD.Core", "src\CanReaderFD.Core\CanReaderFD.Core.csproj", "{FDF1A669-8D82-4D52-AA67-B61FFA9E2A93}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CanReaderFD.App", "src\CanReaderFD.App\CanReaderFD.App.csproj", "{1C2C79B3-307F-40DF-9111-DEE1E678029D}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{FDF1A669-8D82-4D52-AA67-B61FFA9E2A93}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{FDF1A669-8D82-4D52-AA67-B61FFA9E2A93}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{FDF1A669-8D82-4D52-AA67-B61FFA9E2A93}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{FDF1A669-8D82-4D52-AA67-B61FFA9E2A93}.Release|Any CPU.Build.0 = Release|Any CPU
+		{1C2C79B3-307F-40DF-9111-DEE1E678029D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{1C2C79B3-307F-40DF-9111-DEE1E678029D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{1C2C79B3-307F-40DF-9111-DEE1E678029D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{1C2C79B3-307F-40DF-9111-DEE1E678029D}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{FDF1A669-8D82-4D52-AA67-B61FFA9E2A93} = {C7F405DE-37BA-4DED-8DF6-2FDF9B0A9EF7}
+		{1C2C79B3-307F-40DF-9111-DEE1E678029D} = {C7F405DE-37BA-4DED-8DF6-2FDF9B0A9EF7}
+	EndGlobalSection
+EndGlobal
