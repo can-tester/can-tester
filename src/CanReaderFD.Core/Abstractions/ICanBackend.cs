@@ -9,6 +9,8 @@ public sealed class CanDeviceInfo
     public string Device { get; init; } = "";
     /// <summary>Nazwa czytelna dla czlowieka.</summary>
     public string DisplayName { get; init; } = "";
+    /// <summary>Czy urzadzenie wspiera CAN FD (pokazuje w kreatorze dodatkowe skale predkosci danych).</summary>
+    public bool SupportsFd { get; init; }
 }
 
 /// <summary>

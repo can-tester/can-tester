@@ -1,26 +1,28 @@
 using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
-using System.IO;
 using System.Windows.Threading;
 using CanReaderFD.App.Mvvm;
 using CanReaderFD.App.Settings;
 using CanReaderFD.Core.Abstractions;
 using CanReaderFD.Core.Io;
 using CanReaderFD.Core.Model;
-using CanReaderFD.Core.Recording;
 
 namespace CanReaderFD.App.ViewModels;
 
+/// <summary>Stan nagrywania do bufora: Start -> (nagrywa) Pauza -> (wstrzymane) Wznow -> ...</summary>
+public enum CaptureState { Idle, Recording, Paused }
+
 public sealed class MainViewModel : ViewModelBase, IDisposable
 {
-    private const int TraceCap = 5000;
+    private const int TraceDisplayCap = 5000;       // ile wierszy trzymamy w widoku Trace
+    private const int CaptureCap = 2_000_000;        // twardy limit bufora (ochrona pamieci)
 
     private readonly ICanChannel _channel;
     private readonly ChannelConfig _config;
-    private readonly Recorder _recorder;
 
     private readonly ConcurrentQueue<CanFrame> _incoming = new();
     private readonly Dictionary<ulong, MonitorRow> _monitorIndex = new();
+    private readonly List<CanFrame> _capture = new();   // bufor do zapisu (wszystko od "Start")
     private readonly DispatcherTimer _flush;
     private readonly DispatcherTimer _perSecond;
 
@@ -35,8 +37,6 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
     {
         _channel = channel;
         _config = config;
-        _recorder = new Recorder(channel);
-        _recorder.StateChanged += (_, _) => { Raise(nameof(RecordInfo)); Raise(nameof(IsRecording)); };
 
         _channel.FrameReceived += (_, f) => _incoming.Enqueue(f);
         _channel.BusStatusChanged += (_, s) =>
@@ -65,23 +65,65 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
     public string ConnectionText { get; }
 
-    public bool Paused { get; set; }
+    private CaptureState _state = CaptureState.Idle;
+    public CaptureState State
+    {
+        get => _state;
+        private set { if (Set(ref _state, value)) { Raise(nameof(CaptureButtonText)); Raise(nameof(CanSave)); Raise(nameof(CaptureInfo)); } }
+    }
 
-    public bool IsRecording => _recorder.IsRecording;
-    public string RecordInfo => _recorder.IsRecording
-        ? $"● REC  {Path.GetFileName(_recorder.CurrentFile)}  ({_recorder.FramesWritten})"
-        : "nie nagrywa";
+    /// <summary>Napis na przycisku Start/Pauza/Wznow zaleznie od stanu.</summary>
+    public string CaptureButtonText => _state switch
+    {
+        CaptureState.Idle => "▶ Start",
+        CaptureState.Recording => "⏸ Pauza",
+        CaptureState.Paused => "▶ Wznów",
+        _ => "▶ Start",
+    };
+
+    /// <summary>Zapis aktywny tylko podczas pauzy (jest co zapisac i nic nie dochodzi).</summary>
+    public bool CanSave => _state == CaptureState.Paused && _capture.Count > 0;
+
+    public string CaptureInfo => _state switch
+    {
+        CaptureState.Recording => $"● nagrywa do bufora: {_capture.Count} ramek",
+        CaptureState.Paused => $"⏸ pauza: {_capture.Count} ramek w buforze (możesz zapisać)",
+        _ => _capture.Count > 0 ? $"bufor: {_capture.Count} ramek" : "gotowy — kliknij Start, aby nagrywać",
+    };
+
+    public int CaptureCount => _capture.Count;
+
+    /// <summary>Jeden przycisk: Start -> Pauza -> Wznow -> Pauza ...</summary>
+    public void ToggleCapture()
+    {
+        switch (_state)
+        {
+            case CaptureState.Idle:       // Start: czysty bufor i zaczynamy nagrywac
+                _capture.Clear();
+                TraceRows.Clear();
+                _nextNumber = 1;
+                State = CaptureState.Recording;
+                break;
+            case CaptureState.Recording:  // Pauza
+                State = CaptureState.Paused;
+                break;
+            case CaptureState.Paused:     // Wznow: dogrywamy dalej do tego samego bufora
+                State = CaptureState.Recording;
+                break;
+        }
+    }
 
     private void Flush()
     {
         int processed = 0;
-        while (processed < 2000 && _incoming.TryDequeue(out var f))
+        bool grew = false;
+        while (processed < 4000 && _incoming.TryDequeue(out var f))
         {
             processed++;
             _totalFrames++;
             _framesSinceSecond++;
 
-            // Monitor (grupowanie po ID)
+            // Monitor (grupowanie po ID) - ZAWSZE na zywo, niezaleznie od nagrywania.
             ulong key = ((ulong)(f.IsExtended ? 1 : 0) << 32) | f.Id;
             if (!_monitorIndex.TryGetValue(key, out var row))
             {
@@ -91,47 +133,63 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             }
             row.Update(f);
 
-            // Trace (chronologicznie), chyba ze pauza
-            if (!Paused)
+            // Trace + bufor tylko gdy NAGRYWAMY (stan Recording).
+            if (_state == CaptureState.Recording)
             {
+                if (_capture.Count < CaptureCap) { _capture.Add(f); grew = true; }
                 TraceRows.Add(FrameRow.From(_nextNumber++, f));
-                if (TraceRows.Count > TraceCap) TraceRows.RemoveAt(0);
+                if (TraceRows.Count > TraceDisplayCap) TraceRows.RemoveAt(0);
             }
         }
         if (processed > 0)
         {
             TotalFrames = _totalFrames;
-            Raise(nameof(RecordInfo));
+            if (grew) Raise(nameof(CaptureInfo));
         }
     }
 
-    public void StartRecording(string path)
+    /// <summary>Zapisuje bufor do pliku .trc (z metadanymi/opisem). Po zapisie wraca do stanu Idle (Start).</summary>
+    public async Task SaveCaptureAsync(string path, string? description)
     {
-        _recorder.Start(new TrcWriter(path), path);
-    }
+        var snapshot = _capture.ToArray();
+        var meta = new TraceMeta
+        {
+            ProgramName = App.ProductName,
+            DeviceName = string.IsNullOrWhiteSpace(_config.DisplayName) ? _config.Device : _config.DisplayName,
+            NominalBitrate = _config.NominalBitrate,
+            DataBitrate = _config.DataBitrate,
+            Fd = _config.UseFd,
+            ListenOnly = _config.ListenOnly,
+            Description = description,
+        };
+        await Task.Run(() =>
+        {
+            using var w = new TrcWriter(path, meta);
+            foreach (var f in snapshot) w.Write(f);
+        }).ConfigureAwait(true);
 
-    public void StopRecording() => _recorder.Stop();
+        State = CaptureState.Idle; // "od nowa jest Start"
+    }
 
     public void ClearView()
     {
         TraceRows.Clear();
         MonitorRows.Clear();
         _monitorIndex.Clear();
+        _capture.Clear();
         _nextNumber = 1;
+        State = CaptureState.Idle;
+        Raise(nameof(CaptureInfo));
     }
 
     public async Task DisconnectAsync()
     {
         _flush.Stop();
         _perSecond.Stop();
-        _recorder.Stop();
         await _channel.CloseAsync();
     }
 
     private static string FormatBitrate(int br) => br >= 1_000_000 ? $"{br / 1_000_000} Mbit/s" : $"{br / 1000} kbit/s";
 
-    public void Dispose()
-    {
-        _recorder.Dispose();
-    }
+    public void Dispose() { }
 }

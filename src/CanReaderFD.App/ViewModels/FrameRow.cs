@@ -18,7 +18,7 @@ public sealed class FrameRow
         Number = number,
         Time = f.Timestamp.TotalMilliseconds.ToString("F1", System.Globalization.CultureInfo.InvariantCulture),
         Id = f.IsExtended ? f.Id.ToString("X8") : f.Id.ToString("X3"),
-        Type = f.IsErrorFrame ? "ER" : f.IsRemote ? "RR" : f.IsFd ? (f.BitrateSwitch ? "FB" : "FD") : "DT",
+        Type = f.IsErrorFrame ? "ERR" : f.IsRemote ? "RTR" : f.IsFd ? "FD" : "CAN",
         Dir = f.Direction == CanDirection.Rx ? "Rx" : "Tx",
         Len = f.Length,
         Data = f.IsRemote ? "" : string.Join(' ', f.Data.Select(b => b.ToString("X2"))),

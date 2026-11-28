@@ -18,6 +18,12 @@ public partial class ConnectionWindow : Window
     private readonly List<Button> _bitrateButtons = new();
     private int _selectedBitrate = 500_000;
 
+    // CAN FD: skale prędkości danych + tryb (pokazywane tylko dla sprzetu FD-capable).
+    private readonly int[] _dataRates = { 1_000_000, 2_000_000, 4_000_000, 5_000_000, 8_000_000 };
+    private readonly List<Button> _dataButtons = new();
+    private int _selectedData = 2_000_000;
+    private bool _fdMode;
+
     // Auto-skan sprzetu na Kroku 1 - zeby podlaczony adapter pojawil sie sam.
     private DispatcherTimer? _rescan;
     private string _deviceSignature = "";
@@ -50,7 +56,15 @@ public partial class ConnectionWindow : Window
 
         // "Wstecz" z monitora wraca od razu do wyboru predkosci dla ostatniego urzadzenia.
         if (_startAtSpeed && DeviceList.SelectedItem is DeviceItem dev)
+        {
             GoToStep2(dev);
+            return;
+        }
+
+        // Sprawdzenie aktualizacji zaraz po wyszukaniu sprzetu (tylko przy swiezym starcie, nie po "Wstecz").
+        // Cicho, gdy brak neta/aktualizacji; okno aktualizuj/anuluj, gdy jest nowsza wersja.
+        if (_settings.CheckUpdatesOnStartup)
+            _ = UpdateService.CheckAsync(_settings, this, silent: true);
     }
 
     private sealed class DeviceItem
@@ -61,6 +75,7 @@ public partial class ConnectionWindow : Window
         public string Detail { get; init; } = "";
         public string Glyph { get; init; } = "▦";
         public string Badge { get; init; } = "";
+        public bool Fd { get; init; }
         public Visibility BadgeVisibility => string.IsNullOrEmpty(Badge) ? Visibility.Collapsed : Visibility.Visible;
     }
 
@@ -109,6 +124,7 @@ public partial class ConnectionWindow : Window
                 },
                 Glyph = dev.BackendId switch { "pcan" => "◆", "gs_usb" => "⚡", _ => "▦" },
                 Badge = isLast ? "ostatnio używane" : "",
+                Fd = dev.SupportsFd,
             });
         }
 
@@ -152,6 +168,12 @@ public partial class ConnectionWindow : Window
         StopRescan(); // na Kroku 2 nie przeskanowujemy listy
         Step2Info.Text = $"{dev.DisplayName}  ·  {dev.Device}";
         BuildBitrateButtons();
+        BuildDataButtons();
+
+        // Tryb FD tylko dla sprzetu FD-capable; domyslnie klasyczny (chyba ze uzytkownik wczesniej wybral FD).
+        bool fdCapable = dev.Fd;
+        ModePanel.Visibility = fdCapable ? Visibility.Visible : Visibility.Collapsed;
+        SetFdMode(fdCapable && _settings.UseFd);
 
         ListenOnlyCheck.IsChecked = _settings.ListenOnly;
         AutoConnectCheck.IsChecked = _settings.AutoConnect;
@@ -208,6 +230,50 @@ public partial class ConnectionWindow : Window
             btn.Style = sel ? accent : normal;
         }
     }
+
+    private void BuildDataButtons()
+    {
+        DataBitratePanel.Children.Clear();
+        _dataButtons.Clear();
+        if (!_dataRates.Contains(_selectedData)) _selectedData = 2_000_000;
+        foreach (var br in _dataRates)
+        {
+            var btn = new Button
+            {
+                Content = FormatBitrate(br),
+                Margin = new Thickness(0, 0, 8, 8),
+                Tag = br,
+                MinWidth = 64,
+            };
+            btn.Click += (_, _) => { _selectedData = br; UpdateDataSelection(); };
+            _dataButtons.Add(btn);
+            DataBitratePanel.Children.Add(btn);
+        }
+        UpdateDataSelection();
+    }
+
+    private void UpdateDataSelection()
+    {
+        var accent = (Style)FindResource("AccentButton");
+        var normal = (Style)FindResource(typeof(Button));
+        foreach (var btn in _dataButtons)
+            btn.Style = (int)btn.Tag! == _selectedData ? accent : normal;
+    }
+
+    private void SetFdMode(bool fd)
+    {
+        _fdMode = fd;
+        DataRatePanel.Visibility = fd ? Visibility.Visible : Visibility.Collapsed;
+        NominalLabel.Text = fd ? "Prędkość nagłówka / arbitrażu" : "Prędkość nominalna";
+
+        var accent = (Style)FindResource("AccentButton");
+        var normal = (Style)FindResource(typeof(Button));
+        ModeFdBtn.Style = fd ? accent : normal;
+        ModeCanBtn.Style = fd ? normal : accent;
+    }
+
+    private void ModeCan_Click(object sender, RoutedEventArgs e) => SetFdMode(false);
+    private void ModeFd_Click(object sender, RoutedEventArgs e) => SetFdMode(true);
 
     private static string FormatBitrate(int br) => br >= 1_000_000 ? $"{br / 1_000_000}M" : $"{br / 1000}k";
 
@@ -276,8 +342,8 @@ public partial class ConnectionWindow : Window
             Device = dev.Device,
             DisplayName = dev.DisplayName,
             NominalBitrate = _selectedBitrate,
-            DataBitrate = _settings.DataBitrate,
-            UseFd = false,
+            DataBitrate = _selectedData,
+            UseFd = _fdMode,
             ListenOnly = ListenOnlyCheck.IsChecked == true,
         };
 
@@ -315,6 +381,8 @@ public partial class ConnectionWindow : Window
             _settings.BackendId = dev.BackendId;
             _settings.Device = dev.Device;
             _settings.NominalBitrate = _selectedBitrate;
+            _settings.DataBitrate = _selectedData;
+            _settings.UseFd = _fdMode;
             _settings.ListenOnly = config.ListenOnly;
             _settings.AutoConnect = AutoConnectCheck.IsChecked == true;
             SettingsStore.Save(_settings);

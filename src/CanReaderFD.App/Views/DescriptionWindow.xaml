@@ -1,0 +1,32 @@
+<Window x:Class="CanReaderFD.App.Views.DescriptionWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Opis pomiaru" Height="340" Width="560"
+        Icon="pack://application:,,,/Assets/app.ico"
+        WindowStartupLocation="CenterOwner" ResizeMode="CanResize"
+        Background="{StaticResource WindowBg}">
+
+  <Grid Margin="18">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+
+    <TextBlock Grid.Row="0" Text="Plik:" Foreground="{StaticResource TextMuted}" FontSize="12"/>
+    <TextBlock Grid.Row="1" x:Name="PathText" Foreground="{StaticResource TextSecondary}" FontFamily="Consolas"
+               FontSize="12" TextTrimming="CharacterEllipsis" Margin="0,2,0,12"/>
+
+    <TextBlock Grid.Row="2" Text="Opis (warunki pomiaru, co dokładnie robiono):"
+               Foreground="{StaticResource TextSecondary}" FontSize="12" Margin="0,0,0,6"/>
+    <TextBox Grid.Row="3" x:Name="DescBox" AcceptsReturn="True" AcceptsTab="False" TextWrapping="Wrap"
+             VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" Padding="8" FontSize="13"/>
+
+    <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+      <Button Content="Anuluj" MinWidth="90" Margin="0,0,8,0" Click="Cancel_Click"/>
+      <Button Content="Zapisz" MinWidth="110" Style="{StaticResource AccentButton}" Click="Ok_Click" IsDefault="True"/>
+    </StackPanel>
+  </Grid>
+</Window>

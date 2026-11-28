@@ -73,8 +73,21 @@
       </StackPanel>
       <TextBlock x:Name="Step2Info" Foreground="{StaticResource TextMuted}" FontSize="12" Margin="0,0,0,12"/>
 
-      <TextBlock Text="Prędkość nominalna" Foreground="{StaticResource TextSecondary}" FontSize="12" Margin="0,0,0,6"/>
+      <!-- Tryb: tylko dla sprzetu wspierajacego FD -->
+      <StackPanel x:Name="ModePanel" Orientation="Horizontal" Margin="0,0,0,12" Visibility="Collapsed">
+        <TextBlock Text="Tryb:" Foreground="{StaticResource TextSecondary}" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0"/>
+        <Button x:Name="ModeCanBtn" Content="CAN klasyczny" MinWidth="120" Margin="0,0,8,0" Click="ModeCan_Click"/>
+        <Button x:Name="ModeFdBtn" Content="CAN FD" MinWidth="90" Click="ModeFd_Click"/>
+      </StackPanel>
+
+      <TextBlock x:Name="NominalLabel" Text="Prędkość nominalna" Foreground="{StaticResource TextSecondary}" FontSize="12" Margin="0,0,0,6"/>
       <WrapPanel x:Name="BitratePanel" Margin="0,0,0,12"/>
+
+      <!-- Predkosc danych FD: tylko w trybie FD -->
+      <StackPanel x:Name="DataRatePanel" Visibility="Collapsed">
+        <TextBlock Text="Prędkość danych (FD)" Foreground="{StaticResource TextSecondary}" FontSize="12" Margin="0,0,0,6"/>
+        <WrapPanel x:Name="DataBitratePanel" Margin="0,0,0,12"/>
+      </StackPanel>
 
       <Button x:Name="AutoDetectBtn" Content="⌕  Auto-detekcja prędkości" Style="{StaticResource AccentButton}" HorizontalAlignment="Left" Click="AutoDetect_Click"/>
       <TextBlock x:Name="AutoDetectStatus" Foreground="{StaticResource TextMuted}" FontSize="12" Margin="0,6,0,14" TextWrapping="Wrap"/>

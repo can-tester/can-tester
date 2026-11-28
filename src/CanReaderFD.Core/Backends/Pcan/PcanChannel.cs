@@ -10,6 +10,7 @@ public sealed class PcanChannel : ICanChannel
 {
     private ushort _handle;
     private bool _initialized;
+    private bool _fd;
     private readonly Stopwatch _clock = new();
     private CancellationTokenSource? _cts;
     private Task? _reader;
@@ -46,13 +47,17 @@ public sealed class PcanChannel : ICanChannel
         _handle = ParseHandle(config.Device);
         if (_handle == 0) throw new InvalidOperationException("Nieprawidlowy uchwyt kanalu PCAN.");
 
-        ushort baud = Baud(config.NominalBitrate);
+        _fd = config.UseFd;
+        ushort baud = _fd ? (ushort)0 : Baud(config.NominalBitrate);
+        string fdBitrate = _fd ? PcanBasic.BuildFdBitrate(config.NominalBitrate, config.DataBitrate) : "";
 
         await Task.Run(() =>
         {
-            uint st = PcanBasic.CAN_Initialize(_handle, baud, 0, 0, 0);
+            uint st = _fd
+                ? PcanBasic.CAN_InitializeFD(_handle, fdBitrate)
+                : PcanBasic.CAN_Initialize(_handle, baud, 0, 0, 0);
             if (st != PcanBasic.ERROR_OK)
-                throw new InvalidOperationException($"CAN_Initialize: {PcanBasic.ErrorText(st)}");
+                throw new InvalidOperationException($"CAN_Initialize{(_fd ? "FD" : "")}: {PcanBasic.ErrorText(st)}");
             _initialized = true;
 
             if (config.ListenOnly)
@@ -66,8 +71,8 @@ public sealed class PcanChannel : ICanChannel
         IsOpen = true;
         Capabilities = new CanCapabilities
         {
-            SupportsCanFd = false, // FD osobnym etapem (CAN_InitializeFD)
-            SupportsBitrateSwitch = false,
+            SupportsCanFd = _fd,
+            SupportsBitrateSwitch = _fd,
             SupportsListenOnly = true,
             NominalBitrates = BaudMap.Keys.OrderBy(x => x).ToArray(),
         };
@@ -85,12 +90,13 @@ public sealed class PcanChannel : ICanChannel
     {
         while (!ct.IsCancellationRequested && _initialized)
         {
-            uint st = PcanBasic.CAN_Read(_handle, out var msg, out _);
-            if (st == PcanBasic.ERROR_QRCVEMPTY)
-            {
-                Thread.Sleep(1);
-                continue;
-            }
+            PcanBasic.TPCANMsgFD mf = default;
+            PcanBasic.TPCANMsg m = default;
+            uint st = _fd
+                ? PcanBasic.CAN_ReadFD(_handle, out mf, out _)
+                : PcanBasic.CAN_Read(_handle, out m, out _);
+
+            if (st == PcanBasic.ERROR_QRCVEMPTY) { Thread.Sleep(1); continue; }
             if (st != PcanBasic.ERROR_OK)
             {
                 // Statusy magistrali (BUSOFF/HEAVY/LIGHT/PASSIVE) tez przychodza tu - zglos i jedz dalej.
@@ -98,34 +104,57 @@ public sealed class PcanChannel : ICanChannel
                 {
                     if (!ct.IsCancellationRequested)
                         BusStatusChanged?.Invoke(this, new BusStatusEventArgs { Status = BusStatus.Warning, Message = PcanBasic.ErrorText(st) });
-                    Thread.Sleep(1);
-                    continue;
                 }
-                Thread.Sleep(2);
+                Thread.Sleep(st == 0 ? 0 : 1);
                 continue;
             }
 
-            // Pomijamy ramki czysto statusowe (nie sa danymi).
-            if ((msg.MSGTYPE & PcanBasic.MSG_STATUS) != 0) continue;
-
-            bool ext = (msg.MSGTYPE & PcanBasic.MSG_EXTENDED) != 0;
-            bool rtr = (msg.MSGTYPE & PcanBasic.MSG_RTR) != 0;
-            bool err = (msg.MSGTYPE & PcanBasic.MSG_ERRFRAME) != 0;
-            int len = rtr ? 0 : Math.Min(msg.LEN, (byte)8);
-            var data = new byte[len];
-            if (len > 0 && msg.DATA is not null) Array.Copy(msg.DATA, data, len);
-
-            FrameReceived?.Invoke(this, new CanFrame
-            {
-                Timestamp = _clock.Elapsed,
-                Id = msg.ID,
-                IsExtended = ext,
-                IsRemote = rtr,
-                IsErrorFrame = err,
-                Data = data,
-                Direction = CanDirection.Rx,
-            });
+            CanFrame? frame = _fd ? ParseFd(mf) : ParseClassic(m);
+            if (frame is not null) FrameReceived?.Invoke(this, frame);
         }
+    }
+
+    private CanFrame? ParseClassic(PcanBasic.TPCANMsg msg)
+    {
+        if ((msg.MSGTYPE & PcanBasic.MSG_STATUS) != 0) return null; // ramka statusowa - nie dane
+        bool rtr = (msg.MSGTYPE & PcanBasic.MSG_RTR) != 0;
+        int len = rtr ? 0 : Math.Min(msg.LEN, (byte)8);
+        var data = new byte[len];
+        if (len > 0 && msg.DATA is not null) Array.Copy(msg.DATA, data, len);
+        return new CanFrame
+        {
+            Timestamp = _clock.Elapsed,
+            Id = msg.ID,
+            IsExtended = (msg.MSGTYPE & PcanBasic.MSG_EXTENDED) != 0,
+            IsRemote = rtr,
+            IsErrorFrame = (msg.MSGTYPE & PcanBasic.MSG_ERRFRAME) != 0,
+            Data = data,
+            Direction = CanDirection.Rx,
+        };
+    }
+
+    private CanFrame? ParseFd(PcanBasic.TPCANMsgFD msg)
+    {
+        if ((msg.MSGTYPE & PcanBasic.MSG_STATUS) != 0) return null;
+        bool fd = (msg.MSGTYPE & PcanBasic.MSG_FD) != 0;
+        bool rtr = (msg.MSGTYPE & PcanBasic.MSG_RTR) != 0;
+        int dlc = msg.DLC & 0x0F;
+        int len = rtr ? 0 : (fd ? PcanBasic.FdDlcToLen[dlc] : Math.Min(dlc, 8));
+        var data = new byte[len];
+        if (len > 0 && msg.DATA is not null) Array.Copy(msg.DATA, data, Math.Min(len, msg.DATA.Length));
+        return new CanFrame
+        {
+            Timestamp = _clock.Elapsed,
+            Id = msg.ID,
+            IsExtended = (msg.MSGTYPE & PcanBasic.MSG_EXTENDED) != 0,
+            IsRemote = rtr,
+            IsFd = fd,
+            BitrateSwitch = (msg.MSGTYPE & PcanBasic.MSG_BRS) != 0,
+            ErrorStateIndicator = (msg.MSGTYPE & PcanBasic.MSG_ESI) != 0,
+            IsErrorFrame = (msg.MSGTYPE & PcanBasic.MSG_ERRFRAME) != 0,
+            Data = data,
+            Direction = CanDirection.Rx,
+        };
     }
 
     public Task SendAsync(CanFrame frame, CancellationToken ct = default)
@@ -163,17 +192,22 @@ public sealed class PcanChannel : ICanChannel
     public Task<bool> TryReconfigureAsync(ChannelConfig config, CancellationToken ct = default)
     {
         if (!IsOpen || !_initialized) return Task.FromResult(false);
-        ushort baud = Baud(config.NominalBitrate); // rzuci NotSupported przy nietypowej predkosci
+        bool fd = config.UseFd;
+        // Policz parametry z gory (rzuci NotSupported przy nietypowej predkosci) - przed uninit.
+        ushort baud = fd ? (ushort)0 : Baud(config.NominalBitrate);
+        string fdBitrate = fd ? PcanBasic.BuildFdBitrate(config.NominalBitrate, config.DataBitrate) : "";
         return Task.Run(() =>
         {
             // PCAN znosi re-init bez problemu (to nie kruchy klon): uninit -> init -> listen-only.
             PcanBasic.CAN_Uninitialize(_handle);
-            uint st = PcanBasic.CAN_Initialize(_handle, baud, 0, 0, 0);
+            uint st = fd ? PcanBasic.CAN_InitializeFD(_handle, fdBitrate)
+                         : PcanBasic.CAN_Initialize(_handle, baud, 0, 0, 0);
             if (st != PcanBasic.ERROR_OK)
             {
                 _initialized = false;
-                throw new InvalidOperationException($"CAN_Initialize: {PcanBasic.ErrorText(st)}");
+                throw new InvalidOperationException($"CAN_Initialize{(fd ? "FD" : "")}: {PcanBasic.ErrorText(st)}");
             }
+            _fd = fd;
             if (config.ListenOnly)
             {
                 uint on = PcanBasic.PARAMETER_ON;

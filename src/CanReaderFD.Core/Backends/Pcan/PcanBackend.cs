@@ -28,6 +28,7 @@ public sealed class PcanBackend : ICanBackend
                 BackendId = Id,
                 Device = $"PCAN:{handle}",   // uchwyt kanalu - parsowany w PcanChannel
                 DisplayName = name + (fd ? " · FD" : "") + suffix,
+                SupportsFd = fd,
             });
         }
         return list;

@@ -35,7 +35,7 @@ public sealed class MonitorRow : ViewModelBase
             Period = ms >= 0 && ms < 100_000 ? ms.ToString("F1") : "";
         }
         _lastTs = f.Timestamp;
-        Type = f.IsErrorFrame ? "ER" : f.IsRemote ? "RR" : f.IsFd ? (f.BitrateSwitch ? "FB" : "FD") : "DT";
+        Type = f.IsErrorFrame ? "ERR" : f.IsRemote ? "RTR" : f.IsFd ? "FD" : "CAN";
         Dir = f.Direction == CanDirection.Rx ? "Rx" : "Tx";
         Len = f.Length;
         Data = f.IsRemote ? "" : string.Join(' ', f.Data.Select(b => b.ToString("X2")));

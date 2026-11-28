@@ -90,6 +90,19 @@ internal static class PcanBasic
         public ushort micros;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct TPCANMsgFD
+    {
+        public uint ID;
+        public byte MSGTYPE;
+        public byte DLC; // kod dlugosci 0..15 (nie liczba bajtow!)
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 64)]
+        public byte[] DATA;
+    }
+
+    // Kod DLC (0..15) -> realna liczba bajtow danych (CAN FD).
+    public static readonly int[] FdDlcToLen = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64 };
+
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
     public struct TPCANChannelInformation
     {
@@ -111,6 +124,12 @@ internal static class PcanBasic
 
     [DllImport(Dll, EntryPoint = "CAN_Read")]
     public static extern uint CAN_Read(ushort channel, out TPCANMsg message, out TPCANTimestamp timestamp);
+
+    [DllImport(Dll, EntryPoint = "CAN_InitializeFD")]
+    public static extern uint CAN_InitializeFD(ushort channel, [MarshalAs(UnmanagedType.LPStr)] string bitrateFD);
+
+    [DllImport(Dll, EntryPoint = "CAN_ReadFD")]
+    public static extern uint CAN_ReadFD(ushort channel, out TPCANMsgFD message, out ulong timestamp);
 
     [DllImport(Dll, EntryPoint = "CAN_Write")]
     public static extern uint CAN_Write(ushort channel, ref TPCANMsg message);
@@ -139,6 +158,48 @@ internal static class PcanBasic
         catch (DllNotFoundException) { return false; }
         catch (EntryPointNotFoundException) { return false; }
         catch { return false; }
+    }
+
+    /// <summary>
+    /// Buduje string bit-timingu dla CAN_InitializeFD (zegar 80 MHz - standard dla PCAN-USB Pro FD/FD).
+    /// nominal = faza arbitrazu (naglowek), data = faza danych FD. Rzuca, gdy predkosci nie da sie ulozyc.
+    /// </summary>
+    public static string BuildFdBitrate(int nominal, int data)
+    {
+        const long Fclk = 80_000_000;
+        // Limity rejestrow PCAN FD: nominal tseg1<=256, tseg2<=128; data tseg1<=32, tseg2<=16.
+        if (!CalcSegments(Fclk, nominal, 256, 128, out int nb, out int nt1, out int nt2, out int nsjw))
+            throw new NotSupportedException($"PCAN FD: nie da sie ulozyc predkosci nominalnej {nominal} bit/s przy 80 MHz.");
+        if (!CalcSegments(Fclk, data, 32, 16, out int db, out int dt1, out int dt2, out int dsjw))
+            throw new NotSupportedException($"PCAN FD: nie da sie ulozyc predkosci danych {data} bit/s przy 80 MHz.");
+
+        return $"f_clock_mhz=80,nom_brp={nb},nom_tseg1={nt1},nom_tseg2={nt2},nom_sjw={nsjw}," +
+               $"data_brp={db},data_tseg1={dt1},data_tseg2={dt2},data_sjw={dsjw}";
+    }
+
+    // Znajduje najmniejszy brp dajacy DOKLADNY podzial i segmenty w limitach (punkt probkowania ~80%).
+    private static bool CalcSegments(long fclk, int bitrate, int maxTseg1, int maxTseg2,
+                                     out int brp, out int tseg1, out int tseg2, out int sjw)
+    {
+        brp = tseg1 = tseg2 = sjw = 0;
+        if (bitrate <= 0) return false;
+        for (int b = 1; b <= 1024; b++)
+        {
+            long denom = (long)bitrate * b;
+            if (fclk % denom != 0) continue;         // wymagamy dokladnego podzialu
+            long total = fclk / denom;                // liczba kwantow czasu (tq)
+            if (total < 8 || total > 1 + maxTseg1 + maxTseg2) continue;
+
+            int t1 = (int)Math.Round(total * 0.8) - 1; // prop_seg + phase_seg1
+            int t2 = (int)total - 1 - t1;              // phase_seg2
+            if (t1 < 1 || t1 > maxTseg1) continue;
+            if (t2 < 1 || t2 > maxTseg2) continue;
+
+            brp = b; tseg1 = t1; tseg2 = t2;
+            sjw = Math.Min(t2, maxTseg2);
+            return true;
+        }
+        return false;
     }
 
     public static string ErrorText(uint status)

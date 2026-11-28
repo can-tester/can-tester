@@ -21,8 +21,9 @@
           <TextBlock Text="{Binding ConnectionText}" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center"/>
         </StackPanel>
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-          <Button x:Name="RecordBtn" Content="● Nagrywaj" Click="Record_Click" Margin="0,0,8,0"/>
-          <Button x:Name="PauseBtn" Content="⏸ Pauza" Click="Pause_Click" Margin="0,0,8,0"/>
+          <Button x:Name="CaptureBtn" Content="{Binding CaptureButtonText}" Click="Capture_Click" Style="{StaticResource AccentButton}" MinWidth="92" Margin="0,0,8,0"/>
+          <Button x:Name="SaveBtn" Content="💾 Zapisz" Click="Save_Click" IsEnabled="{Binding CanSave}" Margin="0,0,8,0"/>
+          <Button x:Name="SendBtn" Content="📤 Zapisz/Wyślij" Click="Send_Click" IsEnabled="{Binding CanSave}" Margin="0,0,16,0"/>
           <Button Content="🗑 Wyczyść" Click="Clear_Click" Margin="0,0,8,0"/>
           <Button Content="← Wstecz" Click="Back_Click"/>
         </StackPanel>
@@ -39,7 +40,7 @@
             <DataGridTextColumn Header="ID"    Binding="{Binding Id}" Width="90"/>
             <DataGridTextColumn Header="Typ"   Binding="{Binding Type}" Width="50"/>
             <DataGridTextColumn Header="Kier"  Binding="{Binding Dir}" Width="50"/>
-            <DataGridTextColumn Header="Len"   Binding="{Binding Len}" Width="50"/>
+            <DataGridTextColumn Header="DLC"   Binding="{Binding Len}" Width="50"/>
             <DataGridTextColumn Header="Dane [hex]" Binding="{Binding Data}" Width="*"/>
           </DataGrid.Columns>
         </DataGrid>
@@ -50,7 +51,7 @@
             <DataGridTextColumn Header="ID"    Binding="{Binding Id}" Width="90"/>
             <DataGridTextColumn Header="Typ"   Binding="{Binding Type}" Width="50"/>
             <DataGridTextColumn Header="Kier"  Binding="{Binding Dir}" Width="50"/>
-            <DataGridTextColumn Header="Len"   Binding="{Binding Len}" Width="50"/>
+            <DataGridTextColumn Header="DLC"   Binding="{Binding Len}" Width="50"/>
             <DataGridTextColumn Header="Okres [ms]" Binding="{Binding Period}" Width="90"/>
             <DataGridTextColumn Header="Licznik" Binding="{Binding Count}" Width="80"/>
             <DataGridTextColumn Header="Dane [hex]" Binding="{Binding Data}" Width="*"/>
@@ -68,7 +69,7 @@
         <TextBlock Text="{Binding FramesPerSecond}" Margin="0,0,20,0"/>
         <TextBlock Text="Łącznie: " Foreground="{StaticResource TextMuted}"/>
         <TextBlock Text="{Binding TotalFrames}" Margin="0,0,20,0"/>
-        <TextBlock Text="{Binding RecordInfo}" Foreground="{StaticResource Accent}"/>
+        <TextBlock Text="{Binding CaptureInfo}" Foreground="{StaticResource Accent}"/>
       </StackPanel>
     </Border>
   </Grid>
