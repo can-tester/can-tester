@@ -1,7 +1,8 @@
 <Window x:Class="CanReaderFD.App.Views.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="CAN-Tester by tomoff" Height="720" Width="1100"
+        Title="CAN_Tester_tomoff" Height="720" Width="1100"
+        Icon="pack://application:,,,/Assets/app.ico"
         WindowStartupLocation="CenterScreen"
         Background="{StaticResource WindowBg}">
 
@@ -20,17 +21,16 @@
           <TextBlock Text="{Binding ConnectionText}" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center"/>
         </StackPanel>
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-          <Button Content="⟳ Aktualizacje" Click="Update_Click" Margin="0,0,16,0"/>
           <Button x:Name="RecordBtn" Content="● Nagrywaj" Click="Record_Click" Margin="0,0,8,0"/>
           <Button x:Name="PauseBtn" Content="⏸ Pauza" Click="Pause_Click" Margin="0,0,8,0"/>
           <Button Content="🗑 Wyczyść" Click="Clear_Click" Margin="0,0,8,0"/>
-          <Button Content="⏏ Rozłącz" Click="Disconnect_Click"/>
+          <Button Content="← Wstecz" Click="Back_Click"/>
         </StackPanel>
       </Grid>
     </Border>
 
-    <!-- Zakladki widoku -->
-    <TabControl Grid.Row="1" Margin="8,8,8,0" Background="Transparent">
+    <!-- Zakladki widoku (domyslnie Monitor) -->
+    <TabControl Grid.Row="1" Margin="8,8,8,0" Background="Transparent" SelectedIndex="1">
       <TabItem Header="Trace">
         <DataGrid x:Name="TraceGrid" ItemsSource="{Binding TraceRows}" Margin="0,6,0,0">
           <DataGrid.Columns>

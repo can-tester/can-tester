@@ -1,0 +1,186 @@
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace CanReaderFD.Core.Backends.Pcan;
+
+/// <summary>
+/// Cienka warstwa P/Invoke do PCANBasic.dll (PEAK). DLL instaluje sterownik PEAK
+/// (jest w System32 po instalacji PCAN-View / PCAN-Basic API). Tu tylko to, czego uzywamy:
+/// enumeracja podlaczonych kanalow, init/uninit, odczyt/zapis, listen-only, teksty bledow.
+/// </summary>
+internal static class PcanBasic
+{
+    private const string Dll = "PCANBasic.dll";
+
+    // --- uchwyty kanalow ---
+    public const ushort PCAN_NONEBUS = 0x00;
+
+    // --- predkosci (TPCANBaudrate = Btr0Btr1) ---
+    public const ushort BAUD_1M = 0x0014;
+    public const ushort BAUD_800K = 0x0016;
+    public const ushort BAUD_500K = 0x001C;
+    public const ushort BAUD_250K = 0x011C;
+    public const ushort BAUD_125K = 0x031C;
+    public const ushort BAUD_100K = 0x432F;
+    public const ushort BAUD_95K = 0xC34E;
+    public const ushort BAUD_83K = 0x852B;
+    public const ushort BAUD_50K = 0x472F;
+    public const ushort BAUD_47K = 0x1414;
+    public const ushort BAUD_33K = 0x8B2F;
+    public const ushort BAUD_20K = 0x532F;
+    public const ushort BAUD_10K = 0x672F;
+    public const ushort BAUD_5K = 0x7F7F;
+
+    // --- parametry (TPCANParameter) ---
+    public const byte PCAN_API_VERSION = 0x05;
+    public const byte PCAN_LISTEN_ONLY = 0x08;
+    public const byte PCAN_CHANNEL_CONDITION = 0x0D;
+    public const byte PCAN_HARDWARE_NAME = 0x0E;
+    public const byte PCAN_CHANNEL_FEATURES = 0x16;
+    public const byte PCAN_ATTACHED_CHANNELS_COUNT = 0x2A;
+    public const byte PCAN_ATTACHED_CHANNELS = 0x2B;
+
+    public const uint PARAMETER_OFF = 0x00;
+    public const uint PARAMETER_ON = 0x01;
+
+    // channel_condition
+    public const uint CHANNEL_UNAVAILABLE = 0x00;
+    public const uint CHANNEL_AVAILABLE = 0x01;
+    public const uint CHANNEL_OCCUPIED = 0x02;
+
+    // FEATURE
+    public const uint FEATURE_FD_CAPABLE = 0x01;
+
+    // --- status (TPCANStatus) ---
+    public const uint ERROR_OK = 0x00000;
+    public const uint ERROR_XMTFULL = 0x00001;
+    public const uint ERROR_OVERRUN = 0x00002;
+    public const uint ERROR_BUSLIGHT = 0x00004;
+    public const uint ERROR_BUSHEAVY = 0x00008;
+    public const uint ERROR_BUSOFF = 0x00010;
+    public const uint ERROR_QRCVEMPTY = 0x00020;
+    public const uint ERROR_QOVERRUN = 0x00040;
+    public const uint ERROR_BUSPASSIVE = 0x40000;
+
+    // --- typy wiadomosci (MSGTYPE) ---
+    public const byte MSG_STANDARD = 0x00;
+    public const byte MSG_RTR = 0x01;
+    public const byte MSG_EXTENDED = 0x02;
+    public const byte MSG_FD = 0x04;
+    public const byte MSG_BRS = 0x08;
+    public const byte MSG_ESI = 0x10;
+    public const byte MSG_ERRFRAME = 0x40;
+    public const byte MSG_STATUS = 0x80;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct TPCANMsg
+    {
+        public uint ID;
+        public byte MSGTYPE;
+        public byte LEN;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 8)]
+        public byte[] DATA;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct TPCANTimestamp
+    {
+        public uint millis;
+        public ushort millis_overflow;
+        public ushort micros;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
+    public struct TPCANChannelInformation
+    {
+        public ushort channel_handle;
+        public byte device_type;
+        public byte controller_number;
+        public uint device_features;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 33)]
+        public string device_name;
+        public uint device_id;
+        public uint channel_condition;
+    }
+
+    [DllImport(Dll, EntryPoint = "CAN_Initialize")]
+    public static extern uint CAN_Initialize(ushort channel, ushort btr0btr1, byte hwType, uint ioPort, ushort interrupt);
+
+    [DllImport(Dll, EntryPoint = "CAN_Uninitialize")]
+    public static extern uint CAN_Uninitialize(ushort channel);
+
+    [DllImport(Dll, EntryPoint = "CAN_Read")]
+    public static extern uint CAN_Read(ushort channel, out TPCANMsg message, out TPCANTimestamp timestamp);
+
+    [DllImport(Dll, EntryPoint = "CAN_Write")]
+    public static extern uint CAN_Write(ushort channel, ref TPCANMsg message);
+
+    [DllImport(Dll, EntryPoint = "CAN_GetValue")]
+    public static extern uint CAN_GetValue(ushort channel, byte parameter, byte[] buffer, uint bufferLength);
+
+    [DllImport(Dll, EntryPoint = "CAN_GetValue")]
+    public static extern uint CAN_GetValue(ushort channel, byte parameter, IntPtr buffer, uint bufferLength);
+
+    [DllImport(Dll, EntryPoint = "CAN_SetValue")]
+    public static extern uint CAN_SetValue(ushort channel, byte parameter, ref uint value, uint bufferLength);
+
+    [DllImport(Dll, EntryPoint = "CAN_GetErrorText")]
+    public static extern uint CAN_GetErrorText(uint error, ushort language, StringBuilder buffer);
+
+    /// <summary>Czy PCANBasic.dll w ogole da sie zaladowac (sterownik PEAK zainstalowany).</summary>
+    public static bool IsDllPresent()
+    {
+        try
+        {
+            var buf = new byte[64];
+            CAN_GetValue(PCAN_NONEBUS, PCAN_API_VERSION, buf, (uint)buf.Length);
+            return true;
+        }
+        catch (DllNotFoundException) { return false; }
+        catch (EntryPointNotFoundException) { return false; }
+        catch { return false; }
+    }
+
+    public static string ErrorText(uint status)
+    {
+        try
+        {
+            var sb = new StringBuilder(256);
+            if (CAN_GetErrorText(status, 0, sb) == ERROR_OK) return sb.ToString();
+        }
+        catch { }
+        return $"PCAN status 0x{status:X}";
+    }
+
+    /// <summary>Lista podlaczonych kanalow (uchwyt + opis + stan). Bez inicjalizacji kanalu.</summary>
+    public static List<(ushort handle, string name, uint condition, bool fd)> ListAttached()
+    {
+        var result = new List<(ushort, string, uint, bool)>();
+        try
+        {
+            var cntBuf = new byte[4];
+            if (CAN_GetValue(PCAN_NONEBUS, PCAN_ATTACHED_CHANNELS_COUNT, cntBuf, 4) != ERROR_OK) return result;
+            uint count = BitConverter.ToUInt32(cntBuf, 0);
+            if (count == 0) return result;
+
+            int size = Marshal.SizeOf<TPCANChannelInformation>();
+            IntPtr p = Marshal.AllocHGlobal(size * (int)count);
+            try
+            {
+                if (CAN_GetValue(PCAN_NONEBUS, PCAN_ATTACHED_CHANNELS, p, (uint)(size * count)) != ERROR_OK) return result;
+                for (int i = 0; i < count; i++)
+                {
+                    var info = Marshal.PtrToStructure<TPCANChannelInformation>(p + i * size);
+                    string name = (info.device_name ?? "PCAN").Trim();
+                    bool fd = (info.device_features & FEATURE_FD_CAPABLE) != 0;
+                    // Numer kanalu w ramach urzadzenia (dla wersji wielokanalowych jak Pro FD).
+                    string label = $"{name} — kanał {info.controller_number + 1}";
+                    result.Add((info.channel_handle, label, info.channel_condition, fd));
+                }
+            }
+            finally { Marshal.FreeHGlobal(p); }
+        }
+        catch { /* brak DLL / sterownika - pusto */ }
+        return result;
+    }
+}

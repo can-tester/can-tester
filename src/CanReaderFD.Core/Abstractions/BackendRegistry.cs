@@ -1,6 +1,6 @@
 using CanReaderFD.Core.Backends.GsUsb;
+using CanReaderFD.Core.Backends.Pcan;
 using CanReaderFD.Core.Backends.Slcan;
-using CanReaderFD.Core.Backends.Virtual;
 
 namespace CanReaderFD.Core.Abstractions;
 
@@ -18,10 +18,9 @@ public sealed class BackendRegistry
     public static BackendRegistry CreateDefault()
     {
         var r = new BackendRegistry();
+        r.Register(new PcanBackend());       // PEAK PCAN-USB / Pro / FD i klony (PCANBasic.dll)
         r.Register(new GsUsbBackend());      // candleLight / gs_usb (CANable i klony) - natywny USB
         r.Register(new SlcanBackend());      // CANable z firmware slcan - wirtualny port COM
-        r.Register(new VirtualBackend());    // generator ramek - do testow bez sprzetu
-        // TODO (update): r.Register(new PcanBackend());     // PEAK + klony (PCAN-Basic), FD
         // TODO (update): r.Register(new UsbCanABackend());   // tanie dongle CH340 "USB-CAN-A"
         return r;
     }

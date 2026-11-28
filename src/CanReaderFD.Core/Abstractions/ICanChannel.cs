@@ -17,8 +17,10 @@ public sealed class CanCapabilities
 /// <summary>Konfiguracja otwarcia kanalu.</summary>
 public sealed class ChannelConfig
 {
-    /// <summary>Identyfikator urzadzenia wg backendu (np. "COM5", "gs_usb:0", "PCAN_USBBUS1").</summary>
+    /// <summary>Identyfikator urzadzenia wg backendu (np. "COM5", "gs_usb:0", "PCAN:81").</summary>
     public string Device { get; init; } = "";
+    /// <summary>Nazwa czytelna do pokazania w UI (np. "PCAN-USB Pro FD — kanał 1"). Gdy pusto, UI uzyje Device.</summary>
+    public string DisplayName { get; init; } = "";
     /// <summary>Predkosc nominalna w bit/s (faza arbitrazu).</summary>
     public int NominalBitrate { get; init; } = 500_000;
     /// <summary>Predkosc danych FD w bit/s. Uzywane tylko gdy UseFd=true.</summary>

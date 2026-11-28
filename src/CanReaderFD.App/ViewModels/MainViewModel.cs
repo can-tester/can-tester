@@ -42,7 +42,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         _channel.BusStatusChanged += (_, s) =>
             BusStatusText = s.Message is null ? s.Status.ToString() : $"{s.Status} · {s.Message}";
 
-        ConnectionText = $"{config.Device}  ·  {FormatBitrate(config.NominalBitrate)}  ·  {(config.ListenOnly ? "listen-only" : "normalny")}";
+        string devName = string.IsNullOrWhiteSpace(config.DisplayName) ? config.Device : config.DisplayName;
+        ConnectionText = $"{devName}  ·  {FormatBitrate(config.NominalBitrate)}  ·  {(config.ListenOnly ? "listen-only" : "normalny")}";
 
         _flush = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
         _flush.Tick += (_, _) => Flush();

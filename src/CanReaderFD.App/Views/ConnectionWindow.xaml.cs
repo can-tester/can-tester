@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Threading;
 using CanReaderFD.App.Services;
 using CanReaderFD.App.Settings;
 using CanReaderFD.Core.Abstractions;
@@ -11,10 +12,15 @@ public partial class ConnectionWindow : Window
 {
     private readonly BackendRegistry _registry;
     private readonly AppSettings _settings;
+    private readonly bool _startAtSpeed;
 
     private readonly int[] _bitrates = { 125_000, 250_000, 500_000, 800_000, 1_000_000 };
     private readonly List<Button> _bitrateButtons = new();
     private int _selectedBitrate = 500_000;
+
+    // Auto-skan sprzetu na Kroku 1 - zeby podlaczony adapter pojawil sie sam.
+    private DispatcherTimer? _rescan;
+    private string _deviceSignature = "";
 
     // Kanal zostawiony otwarty przez udana auto-detekcje - przejmiemy go przy "Polacz",
     // zeby NIE otwierac urzadzenia drugi raz (drugie otwarcie wiesza tanie klony gs_usb).
@@ -26,22 +32,25 @@ public partial class ConnectionWindow : Window
     public ChannelConfig? ResultConfig { get; private set; }
     public ICanBackend? ResultBackend { get; private set; }
 
-    public ConnectionWindow(BackendRegistry registry, AppSettings settings)
+    public ConnectionWindow(BackendRegistry registry, AppSettings settings, bool startAtSpeed = false)
     {
         _registry = registry;
         _settings = settings;
+        _startAtSpeed = startAtSpeed;
         _selectedBitrate = settings.NominalBitrate;
         InitializeComponent();
-        Loaded += (_, _) => PopulateDevices();
-        // Jesli okno zamkniete bez przejecia kanalu (anulowanie) - zwolnij ewentualny kanal z detekcji.
-        Closed += (_, _) => DiscardAutoChannel();
+        Loaded += OnLoaded;
+        Closed += (_, _) => { StopRescan(); DiscardAutoChannel(); };
     }
 
-    private async void DiscardAutoChannel()
+    private void OnLoaded(object? sender, RoutedEventArgs e)
     {
-        var ch = _autoChannel;
-        _autoChannel = null;
-        if (ch is not null) { try { await ch.DisposeAsync(); } catch { } }
+        PopulateDevices();
+        StartRescan();
+
+        // "Wstecz" z monitora wraca od razu do wyboru predkosci dla ostatniego urzadzenia.
+        if (_startAtSpeed && DeviceList.SelectedItem is DeviceItem dev)
+            GoToStep2(dev);
     }
 
     private sealed class DeviceItem
@@ -55,8 +64,33 @@ public partial class ConnectionWindow : Window
         public Visibility BadgeVisibility => string.IsNullOrEmpty(Badge) ? Visibility.Collapsed : Visibility.Visible;
     }
 
+    private void StartRescan()
+    {
+        _rescan ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
+        _rescan.Tick -= Rescan_Tick;
+        _rescan.Tick += Rescan_Tick;
+        _rescan.Start();
+    }
+
+    private void StopRescan() => _rescan?.Stop();
+
+    private void Rescan_Tick(object? sender, EventArgs e)
+    {
+        // Skanujemy tylko gdy jestesmy na Kroku 1 (wybor sprzetu / brak sprzetu).
+        if (Step2Panel.Visibility == Visibility.Visible) return;
+        if (Signature() != _deviceSignature) PopulateDevices();
+    }
+
+    private string Signature()
+    {
+        var devs = _registry.EnumerateAll();
+        return string.Join("|", devs.Select(d => d.BackendId + ":" + d.Device));
+    }
+
     private void PopulateDevices()
     {
+        string prevKey = (DeviceList.SelectedItem as DeviceItem) is { } sel ? sel.BackendId + ":" + sel.Device : "";
+
         var items = new List<DeviceItem>();
         foreach (var dev in _registry.EnumerateAll())
         {
@@ -68,28 +102,36 @@ public partial class ConnectionWindow : Window
                 DisplayName = dev.DisplayName,
                 Detail = dev.BackendId switch
                 {
-                    "virtual" => "symulator · klasyczny + FD",
+                    "pcan" => "PEAK · PCANBasic · klasyczny CAN",
                     "gs_usb" => "candleLight · USB natywny (WinUSB) · klasyczny CAN",
                     "slcan" => $"{dev.Device} · slcan · klasyczny CAN",
                     _ => dev.Device,
                 },
-                Glyph = dev.BackendId switch { "virtual" => "∿", "gs_usb" => "⚡", _ => "▦" },
+                Glyph = dev.BackendId switch { "pcan" => "◆", "gs_usb" => "⚡", _ => "▦" },
                 Badge = isLast ? "ostatnio używane" : "",
             });
         }
 
+        _deviceSignature = string.Join("|", items.Select(i => i.BackendId + ":" + i.Device));
         DeviceList.ItemsSource = items;
+
         if (items.Count == 0)
         {
-            ScanInfo.Text = "Nie znaleziono urządzeń. Podłącz adapter i kliknij „Skanuj ponownie”.";
+            Step1Panel.Visibility = Visibility.Collapsed;
+            NoHwPanel.Visibility = Visibility.Visible;
             NextBtn.IsEnabled = false;
+            ScanInfo.Text = "";
         }
         else
         {
+            Step1Panel.Visibility = Visibility.Visible;
+            NoHwPanel.Visibility = Visibility.Collapsed;
             ScanInfo.Text = $"Znaleziono {items.Count} urządzeń. Wybierz jedno i kliknij „Dalej”.";
             NextBtn.IsEnabled = true;
-            int lastIdx = items.FindIndex(i => i.Badge != "");
-            DeviceList.SelectedIndex = lastIdx >= 0 ? lastIdx : 0;
+
+            int idx = prevKey != "" ? items.FindIndex(i => i.BackendId + ":" + i.Device == prevKey) : -1;
+            if (idx < 0) idx = items.FindIndex(i => i.Badge != "");
+            DeviceList.SelectedIndex = idx >= 0 ? idx : 0;
         }
     }
 
@@ -99,10 +141,15 @@ public partial class ConnectionWindow : Window
     {
         if (DeviceList.SelectedItem is not DeviceItem dev)
         {
-            MessageBox.Show(this, "Wybierz urządzenie.", "CAN-Tester", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show(this, "Wybierz urządzenie.", App.ProductName, MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
+        GoToStep2(dev);
+    }
 
+    private void GoToStep2(DeviceItem dev)
+    {
+        StopRescan(); // na Kroku 2 nie przeskanowujemy listy
         Step2Info.Text = $"{dev.DisplayName}  ·  {dev.Device}";
         BuildBitrateButtons();
 
@@ -110,6 +157,7 @@ public partial class ConnectionWindow : Window
         AutoConnectCheck.IsChecked = _settings.AutoConnect;
 
         Step1Panel.Visibility = Visibility.Collapsed;
+        NoHwPanel.Visibility = Visibility.Collapsed;
         Step2Panel.Visibility = Visibility.Visible;
         ScanBtn.Visibility = Visibility.Collapsed;
         NextBtn.Visibility = Visibility.Collapsed;
@@ -126,6 +174,8 @@ public partial class ConnectionWindow : Window
         NextBtn.Visibility = Visibility.Visible;
         BackBtn.Visibility = Visibility.Collapsed;
         ConnectBtn.Visibility = Visibility.Collapsed;
+        PopulateDevices();
+        StartRescan();
     }
 
     private void BuildBitrateButtons()
@@ -224,6 +274,7 @@ public partial class ConnectionWindow : Window
         var config = new ChannelConfig
         {
             Device = dev.Device,
+            DisplayName = dev.DisplayName,
             NominalBitrate = _selectedBitrate,
             DataBitrate = _settings.DataBitrate,
             UseFd = false,
@@ -281,7 +332,14 @@ public partial class ConnectionWindow : Window
             // Typowe zawieszenie taniego klona gs_usb - jedyny pewny ratunek to przepiecie USB.
             if (ex.Message.Contains("err 31") || ex.Message.Contains("err 5") || ex.Message.Contains("err 121"))
                 msg += "\n\nAdapter prawdopodobnie się zaciął. Odłącz go z USB, odczekaj ~3 s i podłącz ponownie, potem spróbuj jeszcze raz.";
-            MessageBox.Show(this, msg, "CAN-Tester", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show(this, msg, App.ProductName, MessageBoxButton.OK, MessageBoxImage.Error);
         }
+    }
+
+    private async void DiscardAutoChannel()
+    {
+        var ch = _autoChannel;
+        _autoChannel = null;
+        if (ch is not null) { try { await ch.DisposeAsync(); } catch { } }
     }
 }

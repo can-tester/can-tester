@@ -14,6 +14,9 @@ public partial class MainWindow : Window
     private readonly MainViewModel _vm;
     private readonly AppSettings _settings;
 
+    /// <summary>true = zamknieto przez "Wstecz" (wroc do wyboru predkosci), nie przez X (zamknij program).</summary>
+    public bool GoBackRequested { get; private set; }
+
     public MainWindow(ICanChannel channel, ChannelConfig config, AppSettings settings)
     {
         InitializeComponent();
@@ -24,21 +27,20 @@ public partial class MainWindow : Window
         _vm.TraceRows.CollectionChanged += OnTraceChanged;
         Closed += (_, _) => _vm.Dispose();
 
-        // Ciche sprawdzenie aktualizacji przy starcie (nie blokuje UI).
+        // Ciche sprawdzenie aktualizacji przy starcie (nie blokuje UI; cicho gdy brak neta/aktualizacji).
         if (settings.CheckUpdatesOnStartup)
             Loaded += async (_, _) => await UpdateService.CheckAsync(_settings, this, silent: true);
     }
 
-    private async void Update_Click(object sender, RoutedEventArgs e)
-        => await UpdateService.CheckAsync(_settings, this, silent: false);
-
     private void OnTraceChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         if (_vm.Paused || e.Action != NotifyCollectionChangedAction.Add) return;
-        if (TraceGrid.Items.Count == 0) return;
         Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () =>
         {
-            var last = TraceGrid.Items[TraceGrid.Items.Count - 1];
+            // Straznik: lista mogla zostac wyczyszczona zanim ten callback sie wykonal.
+            int n = TraceGrid.Items.Count;
+            if (n == 0) return;
+            var last = TraceGrid.Items[n - 1];
             if (last is not null) TraceGrid.ScrollIntoView(last);
         });
     }
@@ -74,8 +76,10 @@ public partial class MainWindow : Window
 
     private void Clear_Click(object sender, RoutedEventArgs e) => _vm.ClearView();
 
-    private async void Disconnect_Click(object sender, RoutedEventArgs e)
+    private async void Back_Click(object sender, RoutedEventArgs e)
     {
+        // Zatrzymaj nasluch i wroc do wyboru predkosci (App pokaze kreator ponownie).
+        GoBackRequested = true;
         await _vm.DisconnectAsync();
         Close();
     }

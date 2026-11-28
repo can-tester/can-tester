@@ -1,7 +1,8 @@
 <Window x:Class="CanReaderFD.App.Views.ConnectionWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="CAN-Tester by tomoff" Height="560" Width="600"
+        Title="CAN_Tester_tomoff" Height="560" Width="600"
+        Icon="pack://application:,,,/Assets/app.ico"
         WindowStartupLocation="CenterScreen" ResizeMode="CanMinimize"
         Background="{StaticResource WindowBg}">
 
@@ -14,8 +15,8 @@
 
     <!-- Naglowek -->
     <StackPanel Grid.Row="0" Margin="0,0,0,16">
-      <TextBlock Text="CAN-Tester" FontSize="20" FontWeight="SemiBold"/>
-      <TextBlock Text="by tomoff" Foreground="{StaticResource TextMuted}" FontSize="12"/>
+      <TextBlock Text="CAN_Tester_tomoff" FontSize="20" FontWeight="SemiBold"/>
+      <TextBlock Text="czytnik CAN / CAN FD" Foreground="{StaticResource TextMuted}" FontSize="12"/>
     </StackPanel>
 
     <!-- KROK 1: sprzet -->
@@ -52,6 +53,14 @@
           </DataTemplate>
         </ListBox.ItemTemplate>
       </ListBox>
+    </StackPanel>
+
+    <!-- Brak sprzetu -->
+    <StackPanel x:Name="NoHwPanel" Grid.Row="1" Visibility="Collapsed" VerticalAlignment="Center" HorizontalAlignment="Center">
+      <TextBlock Text="⚠" FontSize="46" HorizontalAlignment="Center" Foreground="{StaticResource Warning}"/>
+      <TextBlock Text="Brak hardware" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,8,0,4"/>
+      <TextBlock Text="Nie wykryto żadnego adaptera CAN. Podłącz PEAK PCAN albo adapter candleLight/CANable — skanuję na bieżąco i pokażę go, gdy się pojawi."
+                 Foreground="{StaticResource TextSecondary}" FontSize="12" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="360"/>
     </StackPanel>
 
     <!-- KROK 2: magistrala -->
