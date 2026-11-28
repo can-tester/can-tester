@@ -3,25 +3,42 @@ using CanReaderFD.Core.Model;
 
 namespace CanReaderFD.App.Services;
 
-public sealed record BitrateProbeResult(int Bitrate, int Frames);
+/// <summary>
+/// Wynik auto-detekcji. Jesli <see cref="Channel"/> != null, to KANAL JUZ OTWARTY na wykrytej
+/// predkosci (listen-only) - wolajacy ma go przejac i NIE otwierac urzadzenia drugi raz
+/// (drugie otwarcie wiesza tanie klony gs_usb). Gdy null - nalezy otworzyc normalnie.
+/// </summary>
+public sealed record BitrateProbeResult(int Bitrate, int Frames, ICanChannel? Channel);
 
 /// <summary>
-/// Auto-detekcja predkosci: w trybie listen-only przelatuje kandydujace predkosci,
-/// na kazdej slucha chwile i liczy poprawne ramki. Wygrywa ta z najwiekszym ruchem.
-/// UWAGA: dziala tylko gdy magistrala w tym czasie "gada" - na niemej szynie nic nie wykryje.
+/// Auto-detekcja predkosci w trybie listen-only: po kolei ustawia kandydujace predkosci
+/// (bez zamykania USB - w locie) i liczy poprawne ramki. Zatrzymuje sie na pierwszym pewnym
+/// trafieniu, zeby nie meczyc firmware klona kolejnymi zmianami trybu. Na zywej magistrali
+/// o typowej predkosci oddaje otwarty kanal bez ani jednego zbednego przelaczenia.
+/// UWAGA: na niemej magistrali nic nie wykryje (nie ma czego liczyc).
 /// </summary>
 public static class BitrateAutoDetect
 {
-    public static readonly int[] Candidates = { 1_000_000, 500_000, 250_000, 125_000, 800_000, 100_000, 50_000 };
+    // Kolejnosc od najczestszych (auto/EV: 500k C-CAN, 250k, 125k komfort), potem rzadsze.
+    // Krotsza lista = mniej zmian trybu = mniejsze ryzyko zawieszenia taniego klona.
+    public static readonly int[] Candidates = { 500_000, 250_000, 125_000, 1_000_000, 800_000 };
+
+    // Tyle poprawnych ramek w oknie uznajemy za pewne trafienie i konczymy skan.
+    private const int StrongHit = 5;
 
     public static async Task<BitrateProbeResult?> DetectAsync(
         ICanBackend backend,
         string device,
-        int perBitrateMs = 400,
+        int perBitrateMs = 300,
+        int? preferredFirst = null,
         IProgress<int>? progress = null,
         CancellationToken ct = default)
     {
-        BitrateProbeResult? best = null;
+        // Najpierw sprobuj ostatnio uzywana predkosc - jak szyna ta sama, trafiamy od razu (0 zmian).
+        var order = new List<int>();
+        if (preferredFirst is int pf && Array.IndexOf(Candidates, pf) >= 0) order.Add(pf);
+        foreach (var c in Candidates) if (!order.Contains(c)) order.Add(c);
+
         int count = 0;
         void OnFrame(object? s, CanFrame f) => Interlocked.Increment(ref count);
 
@@ -30,9 +47,12 @@ public static class BitrateAutoDetect
         var ch = backend.CreateChannel();
         ch.FrameReceived += OnFrame;
         bool opened = false;
+        bool strong = false;
+        int lastBitrate = 0;
+        int bestBitrate = 0, bestFrames = 0;
         try
         {
-            foreach (var bitrate in Candidates)
+            foreach (var bitrate in order)
             {
                 ct.ThrowIfCancellationRequested();
                 progress?.Report(bitrate);
@@ -52,6 +72,7 @@ public static class BitrateAutoDetect
                         await ch.CloseAsync().ConfigureAwait(false);
                         await ch.OpenAsync(cfg, ct).ConfigureAwait(false);
                     }
+                    lastBitrate = bitrate;
 
                     await Task.Delay(perBitrateMs, ct).ConfigureAwait(false);
                 }
@@ -60,16 +81,28 @@ public static class BitrateAutoDetect
                 catch { /* chwilowy blad - pomijamy te predkosc */ }
 
                 int c = Volatile.Read(ref count);
-                if (c > 0 && (best is null || c > best.Frames))
-                    best = new BitrateProbeResult(bitrate, c);
+                if (c > bestFrames) { bestFrames = c; bestBitrate = bitrate; }
+                if (c >= StrongHit) { strong = true; break; } // pewne trafienie - konczymy, nie meczymy klona
             }
         }
         finally
         {
             ch.FrameReceived -= OnFrame;
-            await ch.DisposeAsync().ConfigureAwait(false);
+            // Jesli pewne trafienie i kanal stoi juz na tej predkosci - ODDAJEMY otwarty kanal.
+            // W innym razie zamykamy (polaczenie zrobi swieze, lagodne otwarcie).
+            if (!(strong && opened && lastBitrate == bestBitrate && bestFrames > 0))
+            {
+                await ch.DisposeAsync().ConfigureAwait(false);
+                ch = null;
+            }
         }
 
-        return best;
+        if (bestFrames <= 0)
+        {
+            if (ch is not null) await ch.DisposeAsync().ConfigureAwait(false);
+            return null;
+        }
+
+        return new BitrateProbeResult(bestBitrate, bestFrames, ch);
     }
 }

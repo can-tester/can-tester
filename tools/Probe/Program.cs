@@ -25,38 +25,86 @@ if (gs is null || gsDev is null)
 }
 
 int bitrate = args.Length > 0 && int.TryParse(args[0], out var br) ? br : 500_000;
-int stress = args.Length > 1 && int.TryParse(args[1], out var sc) ? sc : 0;
+bool full = args.Length > 1 && args[1] == "flow";
 
-// Odtworzenie scenariusza auto-detekcji NOWA metoda: otworz raz, przestawiaj predkosc w locie.
-if (stress > 0)
+string dev = gsDev.Device;
+
+// Odwzorowanie PELNEGO przeplywu aplikacji (nowa logika):
+//   A) auto-detekcja: otworz RAZ, przestawiaj predkosc w locie, zatrzymaj na pierwszym trafieniu;
+//   B) "Polacz": przejmij ten sam otwarty kanal (reconfig w locie) - BEZ drugiego otwarcia USB;
+//   C) rozlacz (dispose);
+//   D) ponowne "Polacz": swieze otwarcie (test rozlacz/polacz).
+if (full)
 {
-    Console.WriteLine("\nStres (lagodny, jak nowa auto-detekcja): otworz RAZ + zmiana predkosci w locie...");
-    int[] probe = { 1_000_000, 500_000, 250_000, 125_000, 800_000, 100_000, 50_000 };
-    var c = gs.CreateChannel();
+    int[] probe = { bitrate, 500_000, 250_000, 125_000, 1_000_000, 800_000 };
+    var seen = new HashSet<int>();
+    var order = probe.Where(seen.Add).ToArray();
+
+    Console.WriteLine("\n[A] Auto-detekcja: otworz RAZ + zmiana predkosci w locie (stop na trafieniu)...");
+    var ch = gs.CreateChannel();
+    int cnt = 0;
+    ch.FrameReceived += (_, _) => Interlocked.Increment(ref cnt);
+    int detected = 0;
+    bool opened = false;
     try
     {
-        await c.OpenAsync(new ChannelConfig { Device = gsDev.Device, NominalBitrate = probe[0], ListenOnly = true });
-        Console.WriteLine($"  open OK ({probe[0]})");
-        for (int i = 1; i < probe.Length; i++)
+        foreach (var b in order)
         {
-            bool r = await c.TryReconfigureAsync(new ChannelConfig { Device = gsDev.Device, NominalBitrate = probe[i], ListenOnly = true });
-            await Task.Delay(300);
-            Console.WriteLine($"  reconfig {probe[i]}: {(r ? "OK" : "nieobslugiwane")}");
+            Interlocked.Exchange(ref cnt, 0);
+            var cfg = new ChannelConfig { Device = dev, NominalBitrate = b, ListenOnly = true };
+            try
+            {
+                if (!opened) { await ch.OpenAsync(cfg); opened = true; Console.WriteLine($"  open OK ({b})"); }
+                else { bool r = await ch.TryReconfigureAsync(cfg); Console.WriteLine($"  reconfig {b}: {(r ? "OK" : "nieobslugiwane")}"); }
+                await Task.Delay(300);
+            }
+            catch (Exception ex) { Console.WriteLine($"  [{b}] blad: {ex.GetType().Name}: {ex.Message}"); continue; }
+
+            int c = Volatile.Read(ref cnt);
+            Console.WriteLine($"       ramek w oknie: {c}");
+            if (c >= 5) { detected = b; Console.WriteLine($"  -> trafienie {b} ({c} ramek), konczymy skan."); break; }
+            if (detected == 0 && c > 0) detected = b;
         }
+
+        if (detected == 0) detected = bitrate;
+
+        Console.WriteLine($"\n[B] \"Polacz\": przejmuje ten sam otwarty kanal @ {detected} (reconfig w locie, bez 2. otwarcia)...");
+        bool used = await ch.TryReconfigureAsync(new ChannelConfig { Device = dev, NominalBitrate = detected, ListenOnly = true });
+        Console.WriteLine($"  reconfig docelowy: {(used ? "OK" : "nieobslugiwane")}");
+        Interlocked.Exchange(ref cnt, 0);
+        await Task.Delay(3000);
+        Console.WriteLine($"  ramek po przejeciu (3 s): {Volatile.Read(ref cnt)}");
     }
-    catch (Exception ex) { Console.WriteLine($"  blad w stresie: {ex.GetType().Name}: {ex.Message}"); }
-    finally { await c.DisposeAsync(); }
-    Console.WriteLine("Koniec stresu. Teraz OSOBNE otwarcie (jak klikniecie Polacz po auto-detekcji)...");
+    catch (Exception ex) { Console.WriteLine($"  BLAD w przeplywie: {ex.GetType().Name}: {ex.Message}"); }
+    finally { await ch.DisposeAsync(); }
+
+    Console.WriteLine("\n[C] Rozlaczono (dispose).");
+    Console.WriteLine($"\n[D] Ponowne \"Polacz\" @ {detected}: swieze otwarcie (test rozlacz/polacz)...");
+    var ch2 = gs.CreateChannel();
+    int cnt2 = 0;
+    ch2.FrameReceived += (_, _) => Interlocked.Increment(ref cnt2);
+    try
+    {
+        await ch2.OpenAsync(new ChannelConfig { Device = dev, NominalBitrate = detected, ListenOnly = true });
+        Console.WriteLine("  open OK. Nasluch 2 s...");
+        await Task.Delay(2000);
+        Console.WriteLine($"  ramek: {Volatile.Read(ref cnt2)}");
+    }
+    catch (Exception ex) { Console.WriteLine($"  BLAD otwarcia: {ex.GetType().Name}: {ex.Message}"); }
+    finally { await ch2.DisposeAsync(); }
+
+    Console.WriteLine("\nKoniec testu przeplywu.");
+    return;
 }
 
+// Prosty test: jedno otwarcie i nasluch.
 Console.WriteLine($"\nOtwieram gs_usb @ {bitrate} bit/s (listen-only)...");
-
-var ch = gs.CreateChannel();
+var single = gs.CreateChannel();
 int count = 0;
-ch.BusStatusChanged += (_, e) => Console.WriteLine($"  [bus] {e.Status}  {e.Message}");
-ch.FrameReceived += (_, f) =>
+single.BusStatusChanged += (_, e) => Console.WriteLine($"  [bus] {e.Status}  {e.Message}");
+single.FrameReceived += (_, f) =>
 {
-    int n = System.Threading.Interlocked.Increment(ref count);
+    int n = Interlocked.Increment(ref count);
     if (n <= 30)
     {
         string id = f.IsExtended ? f.Id.ToString("X8") : f.Id.ToString("X3");
@@ -64,26 +112,14 @@ ch.FrameReceived += (_, f) =>
         Console.WriteLine($"  {f.Timestamp.TotalMilliseconds,9:F1}ms {dir} {id,-8} [{f.Length}] {Convert.ToHexString(f.Data)}");
     }
 };
-
 try
 {
-    await ch.OpenAsync(new ChannelConfig
-    {
-        Device = gsDev.Device,
-        NominalBitrate = bitrate,
-        ListenOnly = true,
-    });
-    Console.WriteLine("  OTWARTE. Nasluch 6 s (podaj ruch na magistrali, zeby zobaczyc ramki)...\n");
+    await single.OpenAsync(new ChannelConfig { Device = dev, NominalBitrate = bitrate, ListenOnly = true });
+    Console.WriteLine("  OTWARTE. Nasluch 6 s...\n");
     await Task.Delay(6000);
 }
-catch (Exception ex)
-{
-    Console.WriteLine($"\n  BLAD otwarcia: {ex.GetType().Name}: {ex.Message}");
-}
-finally
-{
-    await ch.CloseAsync();
-}
+catch (Exception ex) { Console.WriteLine($"\n  BLAD otwarcia: {ex.GetType().Name}: {ex.Message}"); }
+finally { await single.CloseAsync(); }
 
 Console.WriteLine($"\nOdebrano ramek: {count}");
 Console.WriteLine("Koniec.");

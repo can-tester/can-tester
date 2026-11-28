@@ -16,6 +16,12 @@ public partial class ConnectionWindow : Window
     private readonly List<Button> _bitrateButtons = new();
     private int _selectedBitrate = 500_000;
 
+    // Kanal zostawiony otwarty przez udana auto-detekcje - przejmiemy go przy "Polacz",
+    // zeby NIE otwierac urzadzenia drugi raz (drugie otwarcie wiesza tanie klony gs_usb).
+    private ICanChannel? _autoChannel;
+    private string _autoBackendId = "";
+    private string _autoDevice = "";
+
     public ICanChannel? OpenedChannel { get; private set; }
     public ChannelConfig? ResultConfig { get; private set; }
     public ICanBackend? ResultBackend { get; private set; }
@@ -27,6 +33,15 @@ public partial class ConnectionWindow : Window
         _selectedBitrate = settings.NominalBitrate;
         InitializeComponent();
         Loaded += (_, _) => PopulateDevices();
+        // Jesli okno zamkniete bez przejecia kanalu (anulowanie) - zwolnij ewentualny kanal z detekcji.
+        Closed += (_, _) => DiscardAutoChannel();
+    }
+
+    private async void DiscardAutoChannel()
+    {
+        var ch = _autoChannel;
+        _autoChannel = null;
+        if (ch is not null) { try { await ch.DisposeAsync(); } catch { } }
     }
 
     private sealed class DeviceItem
@@ -78,7 +93,7 @@ public partial class ConnectionWindow : Window
         }
     }
 
-    private void Scan_Click(object sender, RoutedEventArgs e) => PopulateDevices();
+    private void Scan_Click(object sender, RoutedEventArgs e) { DiscardAutoChannel(); PopulateDevices(); }
 
     private void Next_Click(object sender, RoutedEventArgs e)
     {
@@ -104,6 +119,7 @@ public partial class ConnectionWindow : Window
 
     private void Back_Click(object sender, RoutedEventArgs e)
     {
+        DiscardAutoChannel();
         Step2Panel.Visibility = Visibility.Collapsed;
         Step1Panel.Visibility = Visibility.Visible;
         ScanBtn.Visibility = Visibility.Visible;
@@ -156,14 +172,28 @@ public partial class ConnectionWindow : Window
         AutoDetectStatus.Foreground = (Brush)FindResource("TextSecondary");
         AutoDetectStatus.Text = "Skanuję prędkości (listen-only)…";
 
+        // Poprzedni kanal z detekcji (jesli byl) juz nieaktualny.
+        DiscardAutoChannel();
+
         var progress = new Progress<int>(br => AutoDetectStatus.Text = $"Sprawdzam {FormatBitrate(br)}…");
         try
         {
-            var result = await BitrateAutoDetect.DetectAsync(backend, dev.Device, 400, progress);
+            // Najpierw probujemy ostatnio wybrana predkosc - czesto trafia od razu, bez przelaczen.
+            var result = await BitrateAutoDetect.DetectAsync(backend, dev.Device, 300, _selectedBitrate, progress);
             if (result is not null)
             {
                 _selectedBitrate = result.Bitrate;
                 UpdateBitrateSelection();
+
+                // Jesli detekcja oddala otwarty kanal - trzymamy go i uzyjemy przy "Polacz"
+                // (zero drugiego otwarcia USB = klon sie nie wiesza).
+                if (result.Channel is not null)
+                {
+                    _autoChannel = result.Channel;
+                    _autoBackendId = dev.BackendId;
+                    _autoDevice = dev.Device;
+                }
+
                 AutoDetectStatus.Foreground = (Brush)FindResource("Success");
                 AutoDetectStatus.Text = $"Wykryto {FormatBitrate(result.Bitrate)}  ({result.Frames} ramek). Ustawiono i zapamiętam.";
             }
@@ -203,8 +233,33 @@ public partial class ConnectionWindow : Window
         ConnectBtn.IsEnabled = false;
         try
         {
-            var channel = backend.CreateChannel();
-            await channel.OpenAsync(config);
+            ICanChannel? channel = null;
+
+            // 1) Jesli mamy otwarty kanal z auto-detekcji dla TEGO urzadzenia - przejmij go
+            //    i tylko przestaw na docelowa konfiguracje w locie (bez drugiego otwarcia USB).
+            if (_autoChannel is not null && _autoBackendId == dev.BackendId && _autoDevice == dev.Device)
+            {
+                var auto = _autoChannel;
+                _autoChannel = null; // przejete - nie zwalniac w Closed
+                try
+                {
+                    if (await auto.TryReconfigureAsync(config))
+                        channel = auto;
+                    else
+                        await auto.DisposeAsync(); // backend nie umie w locie - otworzymy swiezo
+                }
+                catch
+                {
+                    try { await auto.DisposeAsync(); } catch { }
+                }
+            }
+
+            // 2) Brak gotowego kanalu - swieze otwarcie (lagodne, jednorazowe).
+            if (channel is null)
+            {
+                channel = backend.CreateChannel();
+                await channel.OpenAsync(config);
+            }
 
             _settings.BackendId = dev.BackendId;
             _settings.Device = dev.Device;
@@ -222,8 +277,11 @@ public partial class ConnectionWindow : Window
         catch (Exception ex)
         {
             ConnectBtn.IsEnabled = true;
-            MessageBox.Show(this, "Nie udało się połączyć:\n" + ex.Message, "CAN-Tester",
-                MessageBoxButton.OK, MessageBoxImage.Error);
+            string msg = "Nie udało się połączyć:\n" + ex.Message;
+            // Typowe zawieszenie taniego klona gs_usb - jedyny pewny ratunek to przepiecie USB.
+            if (ex.Message.Contains("err 31") || ex.Message.Contains("err 5") || ex.Message.Contains("err 121"))
+                msg += "\n\nAdapter prawdopodobnie się zaciął. Odłącz go z USB, odczekaj ~3 s i podłącz ponownie, potem spróbuj jeszcze raz.";
+            MessageBox.Show(this, msg, "CAN-Tester", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 }

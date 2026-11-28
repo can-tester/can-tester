@@ -34,17 +34,18 @@ public sealed class GsUsbChannel : ICanChannel
         await Task.Run(() =>
         {
             Exception? last = null;
-            // candleLight po serii szybkich otwarc/zamkniec (np. auto-detekcja) bywa chwilowo zajety
-            // i pierwsza komenda pada (err 31 / ERROR_GEN_FAILURE). Ponawiamy ze zwolnieniem urzadzenia
-            // i krotka przerwa na ustabilizowanie. Blednej predkosci nie ponawiamy.
-            for (int attempt = 1; attempt <= 4; attempt++)
+            // candleLight potrafi byc chwilowo zajety tuz po wpieciu i pierwsza komenda pada.
+            // Ponawiamy RAZ (ze zwolnieniem urzadzenia). Wiecej prob nie ma sensu: jesli klon sie
+            // zacial (err 31/5), pomoze tylko przepiecie USB - kolejne otwarcia tylko to pogarszaja.
+            // Blednej predkosci (NotSupported) nie ponawiamy.
+            for (int attempt = 1; attempt <= 2; attempt++)
             {
                 try { _dev = OpenAndInit(config); return; }
                 catch (NotSupportedException) { throw; }
                 catch (Exception ex)
                 {
                     last = ex;
-                    if (attempt < 4) Thread.Sleep(200);
+                    if (attempt < 2) Thread.Sleep(250);
                 }
             }
             throw last ?? new InvalidOperationException("Nie udalo sie otworzyc gs_usb.");
@@ -197,7 +198,9 @@ public sealed class GsUsbChannel : ICanChannel
                 throw new NotSupportedException(
                     $"Nie da sie ustawic {config.NominalBitrate} bit/s przy zegarze {fclk / 1_000_000.0:0.##} MHz.");
             dev.ControlOut(GsUsbProtocol.BREQ_MODE, Channel0, 0, GsUsbProtocol.Mode(GsUsbProtocol.MODE_RESET, 0));
+            Thread.Sleep(15); // daj firmware klona chwile po zatrzymaniu kanalu (inaczej MODE_START potrafi zawisnac)
             dev.ControlOut(GsUsbProtocol.BREQ_BITTIMING, Channel0, 0, GsUsbProtocol.BitTiming(timing));
+            Thread.Sleep(5);
             uint flags = config.ListenOnly ? GsUsbProtocol.MODE_LISTEN_ONLY : 0;
             dev.ControlOut(GsUsbProtocol.BREQ_MODE, Channel0, 0, GsUsbProtocol.Mode(GsUsbProtocol.MODE_START, flags));
             return true;
