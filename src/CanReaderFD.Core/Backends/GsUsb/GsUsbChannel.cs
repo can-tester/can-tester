@@ -31,26 +31,56 @@ public sealed class GsUsbChannel : ICanChannel
 
         await Task.Run(() =>
         {
-            // Znajdz urzadzenie po sciezce (lub pierwsze dostepne).
-            WinUsbDevice? dev = null;
-            foreach (var d in WinUsbDevice.Enumerate(WinUsbDevice.CandleLightInterfaceGuid))
+            Exception? last = null;
+            // candleLight po serii szybkich otwarc/zamkniec (np. auto-detekcja) bywa chwilowo zajety
+            // i pierwsza komenda pada (err 31 / ERROR_GEN_FAILURE). Ponawiamy ze zwolnieniem urzadzenia
+            // i krotka przerwa na ustabilizowanie. Blednej predkosci nie ponawiamy.
+            for (int attempt = 1; attempt <= 4; attempt++)
             {
-                bool match = string.IsNullOrEmpty(config.Device) ||
-                             string.Equals(d.DevicePath, config.Device, StringComparison.OrdinalIgnoreCase);
-                if (match && dev is null) dev = d; else d.Dispose();
+                try { _dev = OpenAndInit(config); return; }
+                catch (NotSupportedException) { throw; }
+                catch (Exception ex)
+                {
+                    last = ex;
+                    if (attempt < 4) Thread.Sleep(200);
+                }
             }
-            if (dev is null)
-                throw new InvalidOperationException("Nie znaleziono urzadzenia candleLight/gs_usb.");
+            throw last ?? new InvalidOperationException("Nie udalo sie otworzyc gs_usb.");
+        }, ct).ConfigureAwait(false);
 
+        _clock.Restart();
+        IsOpen = true;
+        _cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        _reader = Task.Run(() => ReadLoop(_cts.Token));
+        BusStatusChanged?.Invoke(this, new BusStatusEventArgs
+        {
+            Status = BusStatus.Active,
+            Message = $"gs_usb @ {config.NominalBitrate} bit/s{(config.ListenOnly ? " (listen-only)" : "")}",
+        });
+    }
+
+    /// <summary>Jedna proba: znajdz urzadzenie, otworz, przejdz sekwencje konfiguracji. Przy bledzie zwalnia urzadzenie.</summary>
+    private WinUsbDevice OpenAndInit(ChannelConfig config)
+    {
+        // Znajdz urzadzenie po sciezce (lub pierwsze dostepne).
+        WinUsbDevice? dev = null;
+        foreach (var d in WinUsbDevice.Enumerate(WinUsbDevice.CandleLightInterfaceGuid))
+        {
+            bool match = string.IsNullOrEmpty(config.Device) ||
+                         string.Equals(d.DevicePath, config.Device, StringComparison.OrdinalIgnoreCase);
+            if (match && dev is null) dev = d; else d.Dispose();
+        }
+        if (dev is null)
+            throw new InvalidOperationException("Nie znaleziono urzadzenia candleLight/gs_usb.");
+
+        try
+        {
             dev.Open();
-            _dev = dev;
 
             // 1. host format (kolejnosc bajtow)
             dev.ControlOut(GsUsbProtocol.BREQ_HOST_FORMAT, 1, dev.InterfaceNumber, GsUsbProtocol.HostConfig());
-
             // 2. konfiguracja urzadzenia (liczba kanalow w icount - nam wystarczy kanal 0)
             _ = dev.ControlIn(GsUsbProtocol.BREQ_DEVICE_CONFIG, 1, dev.InterfaceNumber, 12);
-
             // 3. zakresy bit-timingu + cechy
             var btConst = BtConst.Parse(dev.ControlIn(GsUsbProtocol.BREQ_BT_CONST, Channel0, 0, 40));
             uint fclk = btConst.FclkCan != 0 ? btConst.FclkCan : 48_000_000; // F072 CANable = 48 MHz
@@ -61,7 +91,6 @@ public sealed class GsUsbChannel : ICanChannel
 
             // 4. bit timing
             dev.ControlOut(GsUsbProtocol.BREQ_BITTIMING, Channel0, 0, GsUsbProtocol.BitTiming(timing));
-
             // 5. start kanalu (ewentualnie listen-only)
             uint flags = 0;
             if (config.ListenOnly) flags |= GsUsbProtocol.MODE_LISTEN_ONLY;
@@ -74,17 +103,13 @@ public sealed class GsUsbChannel : ICanChannel
                 SupportsListenOnly = (btConst.Feature & GsUsbProtocol.FEATURE_LISTEN_ONLY) != 0,
                 NominalBitrates = StdBitrates,
             };
-        }, ct).ConfigureAwait(false);
-
-        _clock.Restart();
-        IsOpen = true;
-        _cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        _reader = Task.Run(() => ReadLoop(_cts.Token));
-        BusStatusChanged?.Invoke(this, new BusStatusEventArgs
+            return dev;
+        }
+        catch
         {
-            Status = BusStatus.Active,
-            Message = $"gs_usb @ {config.NominalBitrate} bit/s{(config.ListenOnly ? " (listen-only)" : "")}",
-        });
+            dev.Dispose(); // zwolnij, zeby kolejna proba dostala czyste urzadzenie
+            throw;
+        }
     }
 
     private void ReadLoop(CancellationToken ct)

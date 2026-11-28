@@ -58,7 +58,7 @@
 
     <StackPanel Grid.Row="3">
       <TextBlock Text="Repo GitHub (adres feedu aktualizacji)"/>
-      <TextBox x:Name="RepoBox" Text="https://github.com/TOMOFF/can-tester"/>
+      <TextBox x:Name="RepoBox" Text="https://github.com/can-tester/can-tester"/>
     </StackPanel>
 
     <StackPanel Grid.Row="4">

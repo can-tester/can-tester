@@ -10,7 +10,7 @@
     <AssemblyName>CanReaderFD</AssemblyName>
     <RootNamespace>CanReaderFD.App</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>0.1.1</Version>
+    <Version>0.1.2</Version>
     <StartupObject>CanReaderFD.App.Program</StartupObject>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
   </PropertyGroup>

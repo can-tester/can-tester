@@ -17,7 +17,7 @@ public sealed class AppSettings
     /// Feed aktualizacji = adres repo GitHub (np. https://github.com/uzytkownik/can-tester).
     /// Pusty = sprawdzanie aktualizacji wylaczone. Ustawiane tez przez generator wydan.
     /// </summary>
-    public string UpdateUrl { get; set; } = "https://github.com/TOMOFF/can-tester";
+    public string UpdateUrl { get; set; } = "https://github.com/can-tester/can-tester";
 
     /// <summary>Sprawdzaj aktualizacje przy starcie (po cichu, w tle).</summary>
     public bool CheckUpdatesOnStartup { get; set; } = true;
