@@ -15,18 +15,33 @@ public partial class ConnectionWindow : Window
     private readonly AppSettings _settings;
     private readonly bool _startAtSpeed;
 
-    // Pelny zestaw predkosci nominalnych (ustawiany per-sprzet w GoToStep2):
-    //   50k   - Fiat B-CAN / komfort
-    //   83.333k - Mercedes CAN-B (wnetrze); slcan tego nie ma (tylko standardowe Sx)
-    private int[] _bitrates = { 50_000, 83_333, 125_000, 250_000, 500_000, 800_000, 1_000_000 };
-    private readonly List<Button> _bitrateButtons = new();
-    private int _selectedBitrate = 500_000;
+    // Przyciski na wierzchu = tylko powszechnie stosowane predkosci. Rzadsze (stare auta)
+    // sa schowane pod przyciskiem "Stare", by nie zasmiecac UI.
+    private static readonly int[] CommonClassic = { 125_000, 250_000, 500_000, 1_000_000 };
+    //   50k      - Fiat/Alfa B-CAN (komfort)
+    //   83.333k  - Mercedes CAN-B (W203/W211/W220); slcan tego nie ma (tylko standardowe Sx)
+    //   100k     - VAG / starsze BMW (komfort)
+    //   800k     - rzadka posrednia
+    // Pomijamy jednoprzewodowe/niszowe (33.3k SW-CAN/GMLAN, 95.24k GM) - sprzet, zwlaszcza
+    // chinskie klony, i tak ich nie obsluguje.
+    private static readonly int[] OldClassicFull = { 50_000, 83_333, 100_000, 800_000 };
 
-    // CAN FD: skale prędkości danych + tryb (pokazywane tylko dla sprzetu FD-capable).
-    private readonly int[] _dataRates = { 1_000_000, 2_000_000, 4_000_000, 5_000_000, 8_000_000 };
-    private readonly List<Button> _dataButtons = new();
+    // CAN FD: na wierzchu dwie najczestsze pary arbitraz/dane; reszta pod "Inne" (pelne skale).
+    private static readonly (int Arb, int Data)[] CommonFd = { (500_000, 2_000_000), (500_000, 5_000_000) };
+    private static readonly int[] FdArbRates = { 250_000, 500_000, 1_000_000 };
+    private static readonly int[] FdDataRates = { 1_000_000, 2_000_000, 4_000_000, 5_000_000, 8_000_000 };
+
+    private readonly List<Button> _classicButtons = new();   // common + old (Tag=int bitrate)
+    private readonly List<Button> _fdComboButtons = new();    // Tag=FdCombo
+    private readonly List<Button> _fdArbButtons = new();      // Tag=int
+    private readonly List<Button> _fdDataButtons = new();     // Tag=int
+
+    private int _selectedBitrate = 500_000;   // klasyczny = nominalna; FD = arbitraz
     private int _selectedData = 2_000_000;
     private bool _fdMode;
+    private bool _slcan;
+
+    private readonly record struct FdCombo(int Arb, int Data);
 
     // Auto-skan sprzetu na Kroku 1 - zeby podlaczony adapter pojawil sie sam.
     private DispatcherTimer? _rescan;
@@ -172,13 +187,8 @@ public partial class ConnectionWindow : Window
         StopRescan(); // na Kroku 2 nie przeskanowujemy listy
         Step2Info.Text = $"{dev.DisplayName}  ·  {dev.Device}";
 
-        // slcan obsluguje tylko standardowe predkosci Sx - 83.333k (Mercedes) tam nie ma.
-        _bitrates = dev.BackendId == "slcan"
-            ? new[] { 50_000, 125_000, 250_000, 500_000, 800_000, 1_000_000 }
-            : new[] { 50_000, 83_333, 125_000, 250_000, 500_000, 800_000, 1_000_000 };
-        if (!_bitrates.Contains(_selectedBitrate)) _selectedBitrate = 500_000;
-        BuildBitrateButtons();
-        BuildDataButtons();
+        _slcan = dev.BackendId == "slcan";
+        BuildRateUi();
 
         // Tryb FD tylko dla sprzetu FD-capable; domyslnie klasyczny (chyba ze uzytkownik wczesniej wybral FD).
         bool fdCapable = dev.Fd;
@@ -210,76 +220,118 @@ public partial class ConnectionWindow : Window
         StartRescan();
     }
 
-    private void BuildBitrateButtons()
+    /// <summary>Buduje wszystkie zestawy przyciskow (klasyczny common+stare, FD combo+pelne skale).</summary>
+    private void BuildRateUi()
     {
+        var oldClassic = _slcan ? OldClassicFull.Where(x => x != 83_333).ToArray() : OldClassicFull;
+
+        // --- KLASYCZNY: common na wierzchu + [Stare ▾] ---
         BitratePanel.Children.Clear();
-        _bitrateButtons.Clear();
-        foreach (var br in _bitrates)
+        OldBitratePanel.Children.Clear();
+        _classicButtons.Clear();
+
+        foreach (var br in CommonClassic) AddClassicButton(br, BitratePanel);
+
+        if (oldClassic.Length > 0)
         {
-            var btn = new Button
+            var toggle = new Button { Content = "Stare ▾", Margin = new Thickness(0, 0, 8, 8), MinWidth = 64 };
+            toggle.Click += (_, _) =>
             {
-                Content = FormatBitrate(br),
-                Margin = new Thickness(0, 0, 8, 8),
-                Tag = br,
-                MinWidth = 64,
+                bool show = OldBitratePanel.Visibility != Visibility.Visible;
+                OldBitratePanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+                toggle.Content = show ? "Stare ▴" : "Stare ▾";
             };
-            btn.Click += (_, _) => { _selectedBitrate = br; UpdateBitrateSelection(); };
-            _bitrateButtons.Add(btn);
-            BitratePanel.Children.Add(btn);
+            BitratePanel.Children.Add(toggle);
+            foreach (var br in oldClassic) AddClassicButton(br, OldBitratePanel);
         }
-        UpdateBitrateSelection();
+
+        // --- FD: dwa combo na wierzchu + [Inne ▾] (pelne skale arbitraz/dane) ---
+        FdComboPanel.Children.Clear();
+        FdArbPanel.Children.Clear();
+        FdDataPanel.Children.Clear();
+        _fdComboButtons.Clear();
+        _fdArbButtons.Clear();
+        _fdDataButtons.Clear();
+
+        foreach (var (arb, data) in CommonFd)
+        {
+            var combo = new FdCombo(arb, data);
+            var btn = new Button { Content = $"{FormatBitrate(arb)} / {FormatBitrate(data)}", Margin = new Thickness(0, 0, 8, 8), Tag = combo, MinWidth = 90 };
+            btn.Click += (_, _) => { _selectedBitrate = arb; _selectedData = data; RefreshSelection(); };
+            _fdComboButtons.Add(btn);
+            FdComboPanel.Children.Add(btn);
+        }
+        var fdToggle = new Button { Content = "Inne ▾", Margin = new Thickness(0, 0, 8, 8), MinWidth = 64 };
+        fdToggle.Click += (_, _) =>
+        {
+            bool show = FdCustomPanel.Visibility != Visibility.Visible;
+            FdCustomPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            fdToggle.Content = show ? "Inne ▴" : "Inne ▾";
+        };
+        FdComboPanel.Children.Add(fdToggle);
+
+        foreach (var br in FdArbRates)
+        {
+            var btn = new Button { Content = FormatBitrate(br), Margin = new Thickness(0, 0, 8, 8), Tag = br, MinWidth = 64 };
+            btn.Click += (_, _) => { _selectedBitrate = br; RefreshSelection(); };
+            _fdArbButtons.Add(btn);
+            FdArbPanel.Children.Add(btn);
+        }
+        foreach (var br in FdDataRates)
+        {
+            var btn = new Button { Content = FormatBitrate(br), Margin = new Thickness(0, 0, 8, 8), Tag = br, MinWidth = 64 };
+            btn.Click += (_, _) => { _selectedData = br; RefreshSelection(); };
+            _fdDataButtons.Add(btn);
+            FdDataPanel.Children.Add(btn);
+        }
+
+        // Jesli zapamietana predkosc jest "stara" - rozwin panel, by zaznaczenie bylo widoczne.
+        if (oldClassic.Contains(_selectedBitrate)) OldBitratePanel.Visibility = Visibility.Visible;
     }
 
-    private void UpdateBitrateSelection()
+    private void AddClassicButton(int br, System.Windows.Controls.Panel host)
+    {
+        var btn = new Button { Content = FormatBitrate(br), Margin = new Thickness(0, 0, 8, 8), Tag = br, MinWidth = 64 };
+        btn.Click += (_, _) => { _selectedBitrate = br; RefreshSelection(); };
+        _classicButtons.Add(btn);
+        host.Children.Add(btn);
+    }
+
+    /// <summary>Odswiezenie podswietlenia wszystkich przyciskow wg aktualnego wyboru i trybu.</summary>
+    private void RefreshSelection()
     {
         var accent = (Style)FindResource("AccentButton");
         var normal = (Style)FindResource(typeof(Button));
-        foreach (var btn in _bitrateButtons)
-        {
-            bool sel = (int)btn.Tag! == _selectedBitrate;
-            btn.Style = sel ? accent : normal;
-        }
-    }
-
-    private void BuildDataButtons()
-    {
-        DataBitratePanel.Children.Clear();
-        _dataButtons.Clear();
-        if (!_dataRates.Contains(_selectedData)) _selectedData = 2_000_000;
-        foreach (var br in _dataRates)
-        {
-            var btn = new Button
-            {
-                Content = FormatBitrate(br),
-                Margin = new Thickness(0, 0, 8, 8),
-                Tag = br,
-                MinWidth = 64,
-            };
-            btn.Click += (_, _) => { _selectedData = br; UpdateDataSelection(); };
-            _dataButtons.Add(btn);
-            DataBitratePanel.Children.Add(btn);
-        }
-        UpdateDataSelection();
-    }
-
-    private void UpdateDataSelection()
-    {
-        var accent = (Style)FindResource("AccentButton");
-        var normal = (Style)FindResource(typeof(Button));
-        foreach (var btn in _dataButtons)
-            btn.Style = (int)btn.Tag! == _selectedData ? accent : normal;
+        foreach (var b in _classicButtons) b.Style = (!_fdMode && (int)b.Tag! == _selectedBitrate) ? accent : normal;
+        foreach (var b in _fdComboButtons) { var c = (FdCombo)b.Tag!; b.Style = (_fdMode && c.Arb == _selectedBitrate && c.Data == _selectedData) ? accent : normal; }
+        foreach (var b in _fdArbButtons) b.Style = (_fdMode && (int)b.Tag! == _selectedBitrate) ? accent : normal;
+        foreach (var b in _fdDataButtons) b.Style = (_fdMode && (int)b.Tag! == _selectedData) ? accent : normal;
     }
 
     private void SetFdMode(bool fd)
     {
         _fdMode = fd;
-        DataRatePanel.Visibility = fd ? Visibility.Visible : Visibility.Collapsed;
-        NominalLabel.Text = fd ? "Prędkość nagłówka / arbitrażu" : "Prędkość nominalna";
+        ClassicPanel.Visibility = fd ? Visibility.Collapsed : Visibility.Visible;
+        FdPanel.Visibility = fd ? Visibility.Visible : Visibility.Collapsed;
+
+        // W trybie FD wybrana para musi byc sensowna (domyslnie 500k/2M); jesli wybor spoza combo - rozwin "Inne".
+        if (fd)
+        {
+            if (!FdArbRates.Contains(_selectedBitrate)) _selectedBitrate = 500_000;
+            if (!FdDataRates.Contains(_selectedData)) _selectedData = 2_000_000;
+            bool isCommon = CommonFd.Any(c => c.Arb == _selectedBitrate && c.Data == _selectedData);
+            if (!isCommon) FdCustomPanel.Visibility = Visibility.Visible;
+        }
+        else if (!CommonClassic.Contains(_selectedBitrate) && !OldClassicFull.Contains(_selectedBitrate))
+        {
+            _selectedBitrate = 500_000;
+        }
 
         var accent = (Style)FindResource("AccentButton");
         var normal = (Style)FindResource(typeof(Button));
         ModeFdBtn.Style = fd ? accent : normal;
         ModeCanBtn.Style = fd ? normal : accent;
+        RefreshSelection();
     }
 
     private void ModeCan_Click(object sender, RoutedEventArgs e) => SetFdMode(false);
@@ -319,7 +371,9 @@ public partial class ConnectionWindow : Window
             if (result is not null)
             {
                 _selectedBitrate = result.Bitrate;
-                UpdateBitrateSelection();
+                // Wykryta "stara" predkosc - rozwin panel, by podswietlenie bylo widoczne.
+                if (OldClassicFull.Contains(_selectedBitrate)) OldBitratePanel.Visibility = Visibility.Visible;
+                RefreshSelection();
 
                 // Jesli detekcja oddala otwarty kanal - trzymamy go i uzyjemy przy "Polacz"
                 // (zero drugiego otwarcia USB = klon sie nie wiesza).

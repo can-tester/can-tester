@@ -80,13 +80,23 @@
         <Button x:Name="ModeFdBtn" Content="CAN FD" MinWidth="90" Click="ModeFd_Click"/>
       </StackPanel>
 
-      <TextBlock x:Name="NominalLabel" Text="Prędkość nominalna" Foreground="{StaticResource TextSecondary}" FontSize="12" Margin="0,0,0,6"/>
-      <WrapPanel x:Name="BitratePanel" Margin="0,0,0,12"/>
+      <!-- Wybor predkosci: klasyczny CAN (common na wierzchu, reszta pod "Stare") -->
+      <StackPanel x:Name="ClassicPanel">
+        <TextBlock Text="Prędkość" Foreground="{StaticResource TextSecondary}" FontSize="12" Margin="0,0,0,6"/>
+        <WrapPanel x:Name="BitratePanel" Margin="0,0,0,2"/>
+        <WrapPanel x:Name="OldBitratePanel" Margin="0,0,0,12" Visibility="Collapsed"/>
+      </StackPanel>
 
-      <!-- Predkosc danych FD: tylko w trybie FD -->
-      <StackPanel x:Name="DataRatePanel" Visibility="Collapsed">
-        <TextBlock Text="Prędkość danych (FD)" Foreground="{StaticResource TextSecondary}" FontSize="12" Margin="0,0,0,6"/>
-        <WrapPanel x:Name="DataBitratePanel" Margin="0,0,0,12"/>
+      <!-- Wybor predkosci: CAN FD (dwa combo + "Inne" = pelne skale) -->
+      <StackPanel x:Name="FdPanel" Visibility="Collapsed">
+        <TextBlock Text="Prędkość (arbitraż / dane)" Foreground="{StaticResource TextSecondary}" FontSize="12" Margin="0,0,0,6"/>
+        <WrapPanel x:Name="FdComboPanel" Margin="0,0,0,2"/>
+        <StackPanel x:Name="FdCustomPanel" Visibility="Collapsed" Margin="0,0,0,12">
+          <TextBlock Text="Arbitraż" Foreground="{StaticResource TextMuted}" FontSize="11" Margin="0,4,0,4"/>
+          <WrapPanel x:Name="FdArbPanel"/>
+          <TextBlock Text="Dane" Foreground="{StaticResource TextMuted}" FontSize="11" Margin="0,4,0,4"/>
+          <WrapPanel x:Name="FdDataPanel"/>
+        </StackPanel>
       </StackPanel>
 
       <Button x:Name="AutoDetectBtn" Content="⌕  Auto-detekcja prędkości" Style="{StaticResource AccentButton}" HorizontalAlignment="Left" Click="AutoDetect_Click"/>
