@@ -6,6 +6,8 @@ namespace CanReaderFD.App.ViewModels;
 /// <summary>Wiersz widoku Monitor: jeden na ID, aktualizowany na zywo.</summary>
 public sealed class MonitorRow : ViewModelBase
 {
+    /// <summary>Klucz identyczny jak w indeksie Monitora i w filtrze ID.</summary>
+    public ulong Key { get; }
     public string Id { get; }
     public bool IsExtended { get; }
 
@@ -16,7 +18,7 @@ public sealed class MonitorRow : ViewModelBase
     private int _count;
     private string _period = "";
 
-    public MonitorRow(string id, bool isExtended) { Id = id; IsExtended = isExtended; }
+    public MonitorRow(ulong key, string id, bool isExtended) { Key = key; Id = id; IsExtended = isExtended; }
 
     public string Type { get => _type; set => Set(ref _type, value); }
     public string Dir { get => _dir; set => Set(ref _dir, value); }

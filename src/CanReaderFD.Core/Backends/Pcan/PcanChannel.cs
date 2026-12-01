@@ -19,7 +19,7 @@ public sealed class PcanChannel : ICanChannel
     {
         [1_000_000] = PcanBasic.BAUD_1M, [800_000] = PcanBasic.BAUD_800K, [500_000] = PcanBasic.BAUD_500K,
         [250_000] = PcanBasic.BAUD_250K, [125_000] = PcanBasic.BAUD_125K, [100_000] = PcanBasic.BAUD_100K,
-        [95_000] = PcanBasic.BAUD_95K, [83_000] = PcanBasic.BAUD_83K, [50_000] = PcanBasic.BAUD_50K,
+        [95_000] = PcanBasic.BAUD_95K, [83_333] = PcanBasic.BAUD_83K, [50_000] = PcanBasic.BAUD_50K,
         [47_000] = PcanBasic.BAUD_47K, [33_000] = PcanBasic.BAUD_33K, [20_000] = PcanBasic.BAUD_20K,
         [10_000] = PcanBasic.BAUD_10K, [5_000] = PcanBasic.BAUD_5K,
     };

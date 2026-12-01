@@ -19,9 +19,10 @@ public sealed record BitrateProbeResult(int Bitrate, int Frames, ICanChannel? Ch
 /// </summary>
 public static class BitrateAutoDetect
 {
-    // Kolejnosc od najczestszych (auto/EV: 500k C-CAN, 250k, 125k komfort), potem rzadsze.
-    // Krotsza lista = mniej zmian trybu = mniejsze ryzyko zawieszenia taniego klona.
-    public static readonly int[] Candidates = { 500_000, 250_000, 125_000, 1_000_000, 800_000 };
+    // Kolejnosc od najczestszych (auto/EV: 500k C-CAN, 250k, 125k komfort), potem rzadsze
+    // (Fiat B-CAN 50k, Mercedes CAN-B 83.333k). Krotsza lista = mniej zmian trybu = mniejsze
+    // ryzyko zawieszenia taniego klona, dlatego egzotyczne predkosci sa na koncu.
+    public static readonly int[] Candidates = { 500_000, 250_000, 125_000, 1_000_000, 800_000, 50_000, 83_333 };
 
     // Tyle poprawnych ramek w oknie uznajemy za pewne trafienie i konczymy skan.
     private const int StrongHit = 5;

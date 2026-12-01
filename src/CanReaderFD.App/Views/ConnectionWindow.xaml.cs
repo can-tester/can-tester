@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -14,7 +15,10 @@ public partial class ConnectionWindow : Window
     private readonly AppSettings _settings;
     private readonly bool _startAtSpeed;
 
-    private readonly int[] _bitrates = { 125_000, 250_000, 500_000, 800_000, 1_000_000 };
+    // Pelny zestaw predkosci nominalnych (ustawiany per-sprzet w GoToStep2):
+    //   50k   - Fiat B-CAN / komfort
+    //   83.333k - Mercedes CAN-B (wnetrze); slcan tego nie ma (tylko standardowe Sx)
+    private int[] _bitrates = { 50_000, 83_333, 125_000, 250_000, 500_000, 800_000, 1_000_000 };
     private readonly List<Button> _bitrateButtons = new();
     private int _selectedBitrate = 500_000;
 
@@ -167,6 +171,12 @@ public partial class ConnectionWindow : Window
     {
         StopRescan(); // na Kroku 2 nie przeskanowujemy listy
         Step2Info.Text = $"{dev.DisplayName}  ·  {dev.Device}";
+
+        // slcan obsluguje tylko standardowe predkosci Sx - 83.333k (Mercedes) tam nie ma.
+        _bitrates = dev.BackendId == "slcan"
+            ? new[] { 50_000, 125_000, 250_000, 500_000, 800_000, 1_000_000 }
+            : new[] { 50_000, 83_333, 125_000, 250_000, 500_000, 800_000, 1_000_000 };
+        if (!_bitrates.Contains(_selectedBitrate)) _selectedBitrate = 500_000;
         BuildBitrateButtons();
         BuildDataButtons();
 
@@ -275,7 +285,17 @@ public partial class ConnectionWindow : Window
     private void ModeCan_Click(object sender, RoutedEventArgs e) => SetFdMode(false);
     private void ModeFd_Click(object sender, RoutedEventArgs e) => SetFdMode(true);
 
-    private static string FormatBitrate(int br) => br >= 1_000_000 ? $"{br / 1_000_000}M" : $"{br / 1000}k";
+    private static string FormatBitrate(int br)
+    {
+        // Pokaz ulamek tylko gdy niecalkowite (83.333k -> "83.3k", 500000 -> "500k", 2000000 -> "2M").
+        if (br >= 1_000_000)
+        {
+            double m = br / 1_000_000.0;
+            return (m == Math.Floor(m) ? ((int)m).ToString() : m.ToString("0.#", CultureInfo.InvariantCulture)) + "M";
+        }
+        double k = br / 1000.0;
+        return (k == Math.Floor(k) ? ((int)k).ToString() : k.ToString("0.#", CultureInfo.InvariantCulture)) + "k";
+    }
 
     private async void AutoDetect_Click(object sender, RoutedEventArgs e)
     {

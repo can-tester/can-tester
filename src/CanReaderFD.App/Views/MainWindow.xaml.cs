@@ -113,6 +113,9 @@ public partial class MainWindow : Window
 
     private void Clear_Click(object sender, RoutedEventArgs e) => _vm.ClearView();
 
+    private void FilterAll_Click(object sender, RoutedEventArgs e) => _vm.SetAllFilters(true);
+    private void FilterNone_Click(object sender, RoutedEventArgs e) => _vm.SetAllFilters(false);
+
     private async void Back_Click(object sender, RoutedEventArgs e)
     {
         // Zatrzymaj nasluch i wroc do wyboru predkosci (App pokaze kreator ponownie).

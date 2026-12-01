@@ -19,7 +19,7 @@ public sealed class GsUsbChannel : ICanChannel
     private uint _fclk;
 
     private static readonly int[] StdBitrates =
-        { 10_000, 20_000, 50_000, 100_000, 125_000, 250_000, 500_000, 800_000, 1_000_000 };
+        { 10_000, 20_000, 50_000, 83_333, 100_000, 125_000, 250_000, 500_000, 800_000, 1_000_000 };
 
     public CanCapabilities Capabilities { get; private set; } = new();
     public bool IsOpen { get; private set; }

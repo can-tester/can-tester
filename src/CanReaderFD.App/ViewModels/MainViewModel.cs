@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Windows.Data;
 using System.Windows.Threading;
 using CanReaderFD.App.Mvvm;
 using CanReaderFD.App.Settings;
@@ -22,9 +24,13 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
     private readonly ConcurrentQueue<CanFrame> _incoming = new();
     private readonly Dictionary<ulong, MonitorRow> _monitorIndex = new();
+    private readonly Dictionary<ulong, IdFilterRow> _filterIndex = new();   // filtr ID: klucz -> wiersz
     private readonly List<CanFrame> _capture = new();   // bufor do zapisu (wszystko od "Start")
     private readonly DispatcherTimer _flush;
     private readonly DispatcherTimer _perSecond;
+
+    private ICollectionView? _monitorView;   // widok Monitora z filtrem ID
+    private bool _suppressRefresh;            // przy masowym zaznacz/odznacz odswiezamy raz na koncu
 
     private int _totalFrames;
     private int _framesSinceSecond;
@@ -32,6 +38,9 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
     public ObservableCollection<FrameRow> TraceRows { get; } = new();
     public ObservableCollection<MonitorRow> MonitorRows { get; } = new();
+
+    /// <summary>Boczny panel filtra ID - uzupelnia sie na zywo; odznaczone ID sa ukryte i niezapisywane.</summary>
+    public ObservableCollection<IdFilterRow> Filters { get; } = new();
 
     public MainViewModel(ICanChannel channel, ChannelConfig config, AppSettings settings)
     {
@@ -44,6 +53,10 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
 
         string devName = string.IsNullOrWhiteSpace(config.DisplayName) ? config.Device : config.DisplayName;
         ConnectionText = $"{devName}  ·  {FormatBitrate(config.NominalBitrate)}  ·  {(config.ListenOnly ? "listen-only" : "normalny")}";
+
+        // Widok Monitora z filtrem ID: odznaczone ID znikaja z siatki (dane lecą dalej w tle).
+        _monitorView = CollectionViewSource.GetDefaultView(MonitorRows);
+        _monitorView.Filter = o => o is MonitorRow r && IsIdEnabled(r.Key);
 
         _flush = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
         _flush.Tick += (_, _) => Flush();
@@ -113,6 +126,32 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         }
     }
 
+    // --- filtr ID ---
+
+    private bool IsIdEnabled(ulong key) => !_filterIndex.TryGetValue(key, out var fr) || fr.Enabled;
+
+    private void OnFilterToggled(IdFilterRow _)
+    {
+        if (!_suppressRefresh) _monitorView?.Refresh();
+    }
+
+    private void InsertFilterSorted(IdFilterRow fr)
+    {
+        // Rosnaco po kluczu (standardowe ID przed rozszerzonymi, w obrebie rosnaco po wartosci).
+        int i = 0;
+        while (i < Filters.Count && Filters[i].Key < fr.Key) i++;
+        Filters.Insert(i, fr);
+    }
+
+    /// <summary>Zaznacz / odznacz wszystkie ID naraz (przyciski „Wszystkie”/„Żadne”).</summary>
+    public void SetAllFilters(bool on)
+    {
+        _suppressRefresh = true;
+        foreach (var fr in Filters) fr.Enabled = on;
+        _suppressRefresh = false;
+        _monitorView?.Refresh();
+    }
+
     private void Flush()
     {
         int processed = 0;
@@ -123,18 +162,30 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
             _totalFrames++;
             _framesSinceSecond++;
 
-            // Monitor (grupowanie po ID) - ZAWSZE na zywo, niezaleznie od nagrywania.
             ulong key = ((ulong)(f.IsExtended ? 1 : 0) << 32) | f.Id;
+            string idText = f.IsExtended ? f.Id.ToString("X8") : f.Id.ToString("X3");
+
+            // Filtr ID (boczny panel) - nowe ID dopisujemy na zywo, domyslnie zaznaczone.
+            if (!_filterIndex.TryGetValue(key, out var filter))
+            {
+                filter = new IdFilterRow(key, idText, f.IsExtended, OnFilterToggled);
+                _filterIndex[key] = filter;
+                InsertFilterSorted(filter);
+            }
+            filter.Count++;
+            bool pass = filter.Enabled;
+
+            // Monitor (grupowanie po ID) - ZAWSZE aktualizowany; widok i tak ukrywa odznaczone ID.
             if (!_monitorIndex.TryGetValue(key, out var row))
             {
-                row = new MonitorRow(f.IsExtended ? f.Id.ToString("X8") : f.Id.ToString("X3"), f.IsExtended);
+                row = new MonitorRow(key, idText, f.IsExtended);
                 _monitorIndex[key] = row;
                 MonitorRows.Add(row);
             }
             row.Update(f);
 
-            // Trace + bufor tylko gdy NAGRYWAMY (stan Recording).
-            if (_state == CaptureState.Recording)
+            // Trace + bufor tylko gdy NAGRYWAMY i ID jest zaznaczone (reszta pomijana).
+            if (_state == CaptureState.Recording && pass)
             {
                 if (_capture.Count < CaptureCap) { _capture.Add(f); grew = true; }
                 TraceRows.Add(FrameRow.From(_nextNumber++, f));
@@ -176,6 +227,8 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         TraceRows.Clear();
         MonitorRows.Clear();
         _monitorIndex.Clear();
+        Filters.Clear();
+        _filterIndex.Clear();
         _capture.Clear();
         _nextNumber = 1;
         State = CaptureState.Idle;
@@ -189,7 +242,16 @@ public sealed class MainViewModel : ViewModelBase, IDisposable
         await _channel.CloseAsync();
     }
 
-    private static string FormatBitrate(int br) => br >= 1_000_000 ? $"{br / 1_000_000} Mbit/s" : $"{br / 1000} kbit/s";
+    private static string FormatBitrate(int br)
+    {
+        if (br >= 1_000_000)
+        {
+            double m = br / 1_000_000.0;
+            return (m == Math.Floor(m) ? ((int)m).ToString() : m.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)) + " Mbit/s";
+        }
+        double k = br / 1000.0;
+        return (k == Math.Floor(k) ? ((int)k).ToString() : k.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)) + " kbit/s";
+    }
 
     public void Dispose() { }
 }
