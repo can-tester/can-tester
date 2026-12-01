@@ -11,7 +11,7 @@
     <RootNamespace>CanReaderFD.App</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
-    <Version>0.1.9</Version>
+    <Version>0.1.10</Version>
     <StartupObject>CanReaderFD.App.Program</StartupObject>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
   </PropertyGroup>
@@ -31,6 +31,7 @@
   </ItemGroup>
 
 </Project>
+
 
 
 
