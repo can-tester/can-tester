@@ -39,16 +39,10 @@ public sealed class SlcanChannel : ICanChannel
         if (!BitrateCmd.TryGetValue(config.NominalBitrate, out char brCmd))
             throw new NotSupportedException($"slcan nie wspiera predkosci {config.NominalBitrate} bit/s.");
 
-        _port = new SerialPort(config.Device, 2_000_000)
-        {
-            ReadTimeout = 200,
-            WriteTimeout = 500,
-            NewLine = "\r",
-            Handshake = Handshake.None,
-            DtrEnable = true,
-            RtsEnable = true,
-        };
-        _port.Open();
+        // Otwarcie portu: rozne adaptery slcan chca roznej predkosci UART. CANable (CDC) ignoruje baud,
+        // ale niektore sterowniki ODRZUCAJA 2 Mbaud ("Parametr jest niepoprawny"). CH340 wymaga konkretnej.
+        // Probujemy po kolei i wybieramy predkosc, przy ktorej adapter ODPOWIADA na komende wersji "V".
+        _port = await Task.Run(() => OpenSlcanPort(config.Device), ct).ConfigureAwait(false);
 
         // Sekwencja inicjalizacji slcan.
         Write("C");                        // na wszelki wypadek zamknij ewentualny otwarty kanal
@@ -71,6 +65,73 @@ public sealed class SlcanChannel : ICanChannel
         _cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         _reader = Task.Run(() => ReadLoop(_cts.Token));
         BusStatusChanged?.Invoke(this, new BusStatusEventArgs { Status = BusStatus.Active, Message = $"{config.Device} @ {config.NominalBitrate} bit/s" });
+    }
+
+    // Kolejnosc prob predkosci UART (od najszybszych typowych dla slcan do bezpiecznej 115200).
+    private static readonly int[] BaudCandidates = { 2_000_000, 1_000_000, 921_600, 460_800, 230_400, 115_200 };
+
+    private static SerialPort MakePort(string device, int baud) => new(device, baud)
+    {
+        ReadTimeout = 150,
+        WriteTimeout = 500,
+        NewLine = "\r",
+        Handshake = Handshake.None,
+        DtrEnable = true,
+        RtsEnable = true,
+    };
+
+    /// <summary>
+    /// Otwiera port slcan dobierajac predkosc UART. Preferuje predkosc, przy ktorej adapter
+    /// odpowiada na "V" (wersja). Gdy nikt nie odpowie - bierze pierwsza, ktora w ogole sie otworzyla
+    /// (CDC, gdzie baud nie ma znaczenia). Rzuca czytelny blad, gdy portu nie da sie otworzyc wcale.
+    /// </summary>
+    private static SerialPort OpenSlcanPort(string device)
+    {
+        int firstOpenBaud = -1;
+        Exception? last = null;
+
+        foreach (int baud in BaudCandidates)
+        {
+            SerialPort? p = null;
+            try
+            {
+                p = MakePort(device, baud);
+                p.Open();
+                if (firstOpenBaud < 0) firstOpenBaud = baud;
+
+                // Zapytaj o wersje - jesli adapter odpowie, to jest wlasciwa predkosc.
+                try
+                {
+                    p.DiscardInBuffer();
+                    p.Write("C\r");
+                    Thread.Sleep(30);
+                    p.Write("V\r");
+                }
+                catch { }
+                Thread.Sleep(120);
+
+                if (p.BytesToRead > 0) { try { p.DiscardInBuffer(); } catch { } return p; }
+
+                p.Close(); p.Dispose(); // ta predkosc otwarta, ale cisza - sprobuj nastepnej
+            }
+            catch (Exception ex)
+            {
+                last = ex;
+                try { p?.Dispose(); } catch { }
+            }
+        }
+
+        // Nikt nie odpowiedzial, ale cos sie otworzylo (np. czyste CDC) - uzyj tego.
+        if (firstOpenBaud > 0)
+        {
+            var p = MakePort(device, firstOpenBaud);
+            p.Open();
+            return p;
+        }
+
+        throw new InvalidOperationException(
+            $"Nie udało się otworzyć portu {device}. Czy adapter jest wolny (nie zajęty przez inny program) i ma sterownik? " +
+            (last is not null ? "(" + last.Message + ")" : ""));
     }
 
     private void Write(string cmd)
